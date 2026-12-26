@@ -1,0 +1,204 @@
+import type {Course, ClassSession, ResourceItem} from '../types';
+
+const BASE = import.meta.env.BASE_URL || '/';
+
+export const ASSETS = {
+  heroCampus: `${BASE}src/assets/images/hero_zambian_tuition_1798268768587.jpg`,
+  classroomDesk: `${BASE}src/assets/images/classroom_live_session_1798265858365.jpg`,
+  founderMoonze: `${BASE}assets/aistudio/FB_IMG_17982677494309136_4febeb75.jpg`,
+  tuitionPoster: `${BASE}assets/aistudio/FB_IMG_17982686246503912_56df878a.jpg`,
+};
+
+export const CENTER_CONTACT = {
+  founderFullName: 'Mr. Lovewel Moonze',
+  founderShortName: 'Mr. L. Moonze',
+  phoneDisplay: '+260 978 404 348',
+  whatsappDigits: '260978404348',
+  secondaryPhoneDisplay: '+260 979 197 369',
+  posterHours: '08:00–17:00 Mon–Sat',
+  email: 'admissions@kingsbridgemonze.zm',
+  location: 'Monze, Southern Province, Zambia',
+};
+
+export function buildWhatsAppUrl(text: string, customDigits?: string): string {
+  const raw = (customDigits || CENTER_CONTACT.whatsappDigits).replace(/[^\d]/g, '');
+  const normalized =
+    raw.startsWith('0') && raw.length === 10
+      ? `260${raw.slice(1)}`
+      : raw || CENTER_CONTACT.whatsappDigits;
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`;
+}
+
+export const LEARNER_LEVELS = [
+  'Grade 5',
+  'Grade 6',
+  'Grade 7',
+  'Grade 8',
+  'Grade 9',
+  'Grade 10',
+  'Grade 11',
+  'Grade 12',
+  'Form 1',
+  'Form 2',
+  'Form 3',
+  'Form 4',
+  'Form 5',
+  'Form 6',
+  'GCE Candidate',
+] as const;
+
+export const TUTOR_PROFILES = [
+  {
+    name: 'Mr. Lovewel Moonze',
+    role: 'Founder & Lead Mathematics Tutor',
+    credentials: 'BSc Ed Mathematics, University of Zambia',
+    bio: 'Founded KingsBridge Tuition Center in Monze to give learners structured ECZ exam coaching in Mathematics, Additional Mathematics, and GCE revision.',
+    photo: ASSETS.founderMoonze,
+    subjects: 'Mathematics (4024) · Add Maths (4030) · GCE',
+  },
+];
+
+export const PUBLIC_COURSES_FALLBACK: Course[] = [
+  {
+    id: 'course-ecz-maths-4024',
+    title: 'ECZ Mathematics (4024) — SC & GCE',
+    subject: 'Mathematics',
+    level: 'Grades 10–12 · Forms 3–6 & GCE',
+    format: 'Hybrid',
+    tutorName: 'Mr. Lovewel Moonze',
+    schedule: 'Tue & Thu · 16:30–18:00 CAT',
+    monthlyFee: 100,
+    capacity: 10,
+    enrolledCount: 7,
+    roomId: 'kb-monze-maths-4024',
+    description: 'Complete ECZ Paper 1 & Paper 2 preparation covering algebra, trigonometry, matrices, circle theorems, and timed past papers.',
+    isPublic: true,
+  },
+  {
+    id: 'course-add-maths-4030',
+    title: 'Additional Mathematics (4030)',
+    subject: 'Mathematics',
+    level: 'Grades 10–12 · Forms 3–6',
+    format: 'Online Live',
+    tutorName: 'Mr. Lovewel Moonze',
+    schedule: 'Mon & Wed · 17:30–19:00 CAT',
+    monthlyFee: 100,
+    capacity: 8,
+    enrolledCount: 5,
+    roomId: 'kb-monze-add-maths',
+    description: 'Rigorous coaching in calculus, coordinate geometry, logarithms, and vectors for Distinction-level ECZ performance.',
+    isPublic: true,
+  },
+  {
+    id: 'course-pure-sciences',
+    title: 'Pure Physics & Chemistry (5054 / 5070)',
+    subject: 'Sciences',
+    level: 'Grades 10–12 · Forms 3–6 & GCE',
+    format: 'Hybrid',
+    tutorName: 'Mr. Lovewel Moonze',
+    schedule: 'Wed & Fri · 16:00–17:30 CAT',
+    monthlyFee: 100,
+    capacity: 10,
+    enrolledCount: 6,
+    roomId: 'kb-monze-sciences',
+    description: 'Structured theory, calculations, and practical alternative-to-practical drills aligned with ECZ Senior Secondary syllabi.',
+    isPublic: true,
+  },
+  {
+    id: 'course-biology-5090',
+    title: 'Biology (5090) & Integrated Science',
+    subject: 'Sciences',
+    level: 'Grades 8–12 · Forms 1–6',
+    format: 'Online Live',
+    tutorName: 'Mr. Lovewel Moonze',
+    schedule: 'Sat · 09:00–11:00 CAT',
+    monthlyFee: 100,
+    capacity: 10,
+    enrolledCount: 5,
+    roomId: 'kb-monze-biology',
+    description: 'Clear diagram labeling, physiological processes, genetics, and structured short-answer exam technique.',
+    isPublic: true,
+  },
+  {
+    id: 'course-english-1121',
+    title: 'English Language (1121) & Composition',
+    subject: 'English',
+    level: 'Grades 10–12 · Forms 1–6 & GCE',
+    format: 'In-Center',
+    tutorName: 'Mr. Lovewel Moonze',
+    schedule: 'Tue · 15:00–16:30 CAT',
+    monthlyFee: 100,
+    capacity: 10,
+    enrolledCount: 6,
+    roomId: 'kb-monze-english',
+    description: 'Focused training on summary writing, structure/transformations, comprehension passages, and formal essay writing.',
+    isPublic: true,
+  },
+  {
+    id: 'course-g9-g7-prep',
+    title: 'Grade 9 & Grade 7 ECZ Exam Prep',
+    subject: 'Exam Prep',
+    level: 'Grades 5–9 · Forms 1–2',
+    format: 'Hybrid',
+    tutorName: 'Mr. Lovewel Moonze',
+    schedule: 'Sat · 11:30–13:30 CAT',
+    monthlyFee: 100,
+    capacity: 10,
+    enrolledCount: 8,
+    roomId: 'kb-monze-junior-prep',
+    description: 'Foundational numeracy, Integrated Science, English, and Special Paper revision for Grade 7, Grade 9, and Form 1–2 learners.',
+    isPublic: true,
+  },
+];
+
+export const PREVIEW_SESSION: ClassSession = {
+  id: 'session-preview-maths',
+  courseId: 'course-ecz-maths-4024',
+  courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
+  subject: 'Mathematics',
+  tutorName: 'Mr. Lovewel Moonze',
+  dateLabel: 'Live Demo Room',
+  startTime: '16:30',
+  endTime: '18:00',
+  mode: 'Online Live',
+  roomId: 'kb-monze-maths-4024',
+  meetingProvider: 'Jitsi Built-In',
+  meetingUrl: '',
+  status: 'Live',
+  visibility: 'enrolled',
+};
+
+export const PREVIEW_RESOURCES: ResourceItem[] = [
+  {
+    id: 'res-preview-1',
+    courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
+    title: 'ECZ Paper 2: Matrices, Vectors & Circle Theorems',
+    kind: 'Past Paper',
+    url: '',
+    summary: 'Worked past-paper questions from 2021–2025 ECZ Mathematics (4024) exams with step-by-step marking points.',
+    visibility: 'enrolled',
+    authorName: 'Mr. Lovewel Moonze',
+  },
+  {
+    id: 'res-preview-2',
+    courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
+    title: 'Quadratic Equations & Bearing Revision Notes',
+    kind: 'Lesson Notes',
+    url: '',
+    summary: 'Clear formula guide and common pitfalls for Section B structured ECZ examination questions.',
+    visibility: 'enrolled',
+    authorName: 'Mr. Lovewel Moonze',
+  },
+];
+
+export function formatCurrency(amount: number): string {
+  return `K${amount.toLocaleString('en-ZM', {minimumFractionDigits: 0, maximumFractionDigits: 2})}`;
+}
+
+export function sanitizeId(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 56);
+}

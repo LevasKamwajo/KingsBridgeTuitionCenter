@@ -1,0 +1,890 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {auth, db, handleFirestoreError, OperationType, ADMIN_EMAIL} from './firebase';
+import {PUBLIC_COURSES_FALLBACK, sanitizeId} from './catalog';
+import type {
+  Assessment,
+  AttendanceRecord,
+  AttendanceStatus,
+  ClassFormat,
+  ClassSession,
+  Course,
+  FeeStatus,
+  Inquiry,
+  InquiryStatus,
+  Invoice,
+  MeetingProvider,
+  MobileMoneyNetwork,
+  PaymentReceipt,
+  PaymentStatus,
+  PublicTutor,
+  QuizAttempt,
+  ResourceItem,
+  ResourceKind,
+  SessionStatus,
+  Student,
+  StudentStatus,
+  SubjectCategory,
+  TutorInvite,
+  UserProfile,
+} from '../types';
+
+export function emailInviteKey(email: string): string {
+  return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 128);
+}
+
+function makeDocId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export async function ensureUserProfile(user: {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  emailVerified: boolean;
+}): Promise<UserProfile> {
+  const email = (user.email || '').trim().slice(0, 160);
+  const displayName = (user.displayName || email.split('@')[0] || 'KingsBridge Member').trim().slice(0, 100);
+  const ref = doc(db, 'users', user.uid);
+  const isOwnerAdmin = user.emailVerified && email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+  try {
+    let hasTutorRole = false;
+    if (user.emailVerified && email) {
+      try {
+        const invSnap = await getDoc(doc(db, 'tutorInvites', emailInviteKey(email)));
+        if (invSnap.exists() && String(invSnap.data().email || '').toLowerCase() === email.toLowerCase()) {
+          hasTutorRole = true;
+        }
+      } catch {
+        // No invite found or not permitted; proceed as standard member
+      }
+    }
+
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const data = snap.data();
+      let role = isOwnerAdmin ? 'admin' : data.role;
+      if (!isOwnerAdmin && role !== 'tutor' && hasTutorRole) {
+        await updateDoc(ref, {role: 'tutor', updatedAt: serverTimestamp()});
+        role = 'tutor';
+      }
+      return {
+        id: snap.id,
+        uid: data.uid,
+        displayName: data.displayName,
+        email: data.email,
+        role,
+      };
+    }
+
+    const role = isOwnerAdmin ? 'admin' : hasTutorRole ? 'tutor' : 'parent';
+    await setDoc(ref, {
+      uid: user.uid,
+      displayName,
+      email,
+      role,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {id: user.uid, uid: user.uid, displayName, email, role};
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+  }
+}
+
+export async function fetchPublicCourses(): Promise<Course[]> {
+  try {
+    const q = query(collection(db, 'courses'), where('isPublic', '==', true), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Course, 'id'>)}));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchPublicTutors(): Promise<PublicTutor[]> {
+  try {
+    const q = query(collection(db, 'publicTutors'), where('isPublic', '==', true), limit(30));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<PublicTutor, 'id'>)}));
+  } catch {
+    return [];
+  }
+}
+
+export async function submitPublicInquiry(input: {
+  parentName: string;
+  email: string;
+  phone: string;
+  studentName: string;
+  gradeLevel: string;
+  subjectInterest: string;
+  preferredMode: ClassFormat;
+  message: string;
+}): Promise<void> {
+  const id = makeDocId('inq');
+  try {
+    await setDoc(doc(db, 'inquiries', id), {
+      parentName: input.parentName.trim().slice(0, 100),
+      email: input.email.trim().slice(0, 160),
+      phone: input.phone.trim().slice(0, 40),
+      studentName: input.studentName.trim().slice(0, 100),
+      gradeLevel: input.gradeLevel.trim().slice(0, 40),
+      subjectInterest: input.subjectInterest.trim().slice(0, 100),
+      preferredMode: input.preferredMode,
+      message: input.message.trim().slice(0, 800),
+      status: 'New',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `inquiries/${id}`);
+  }
+}
+
+export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: boolean) {
+  try {
+    const coursesQ = isStaff
+      ? query(collection(db, 'courses'), limit(50))
+      : query(collection(db, 'courses'), where('isPublic', '==', true), limit(50));
+    const sessionsQ = query(
+      collection(db, 'sessions'),
+      where('visibility', '==', 'enrolled'),
+      limit(50),
+    );
+    const studentsQ = isStaff
+      ? query(collection(db, 'students'), limit(80))
+      : query(collection(db, 'students'), where('parentUid', '==', uid), limit(20));
+    const attendanceQ = isStaff
+      ? query(collection(db, 'attendance'), limit(100))
+      : query(collection(db, 'attendance'), where('parentUid', '==', uid), limit(50));
+    const assessmentsQ = isStaff
+      ? query(collection(db, 'assessments'), limit(100))
+      : query(collection(db, 'assessments'), where('parentUid', '==', uid), limit(50));
+    const invoicesQ = isAdmin
+      ? query(collection(db, 'invoices'), limit(100))
+      : query(collection(db, 'invoices'), where('parentUid', '==', uid), limit(50));
+    const paymentsQ = isAdmin
+      ? query(collection(db, 'payments'), limit(100))
+      : query(collection(db, 'payments'), where('parentUid', '==', uid), limit(50));
+    const quizAttemptsQ = isStaff
+      ? query(collection(db, 'quizAttempts'), limit(100))
+      : query(collection(db, 'quizAttempts'), where('studentUid', '==', uid), limit(50));
+    const resourcesQ = query(
+      collection(db, 'resources'),
+      where('visibility', '==', 'enrolled'),
+      limit(60),
+    );
+
+    const [
+      coursesSnap,
+      sessionsSnap,
+      studentsSnap,
+      attendanceSnap,
+      assessmentsSnap,
+      invoicesSnap,
+      paymentsSnap,
+      quizAttemptsSnap,
+      resourcesSnap,
+    ] = await Promise.all([
+      getDocs(coursesQ),
+      getDocs(sessionsQ),
+      getDocs(studentsQ),
+      getDocs(attendanceQ),
+      getDocs(assessmentsQ),
+      getDocs(invoicesQ),
+      getDocs(paymentsQ),
+      getDocs(quizAttemptsQ),
+      getDocs(resourcesQ),
+    ]);
+
+    let inquiries: Inquiry[] = [];
+    let tutorInvites: TutorInvite[] = [];
+    let publicTutors: PublicTutor[] = [];
+    if (isAdmin) {
+      const [inquiriesSnap, tutorsSnap, pubTutorsSnap] = await Promise.all([
+        getDocs(query(collection(db, 'inquiries'), limit(60))),
+        getDocs(query(collection(db, 'tutorInvites'), limit(40))),
+        getDocs(query(collection(db, 'publicTutors'), limit(30))),
+      ]);
+      inquiries = inquiriesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Inquiry, 'id'>)}));
+      tutorInvites = tutorsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<TutorInvite, 'id'>)}));
+      publicTutors = pubTutorsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<PublicTutor, 'id'>)}));
+    }
+
+    return {
+      courses: coursesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Course, 'id'>)})),
+      sessions: sessionsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<ClassSession, 'id'>)})),
+      students: studentsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Student, 'id'>)})),
+      attendance: attendanceSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<AttendanceRecord, 'id'>)})),
+      assessments: assessmentsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Assessment, 'id'>)})),
+      invoices: invoicesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Invoice, 'id'>)})),
+      payments: paymentsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<PaymentReceipt, 'id'>)})),
+      quizAttempts: quizAttemptsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<QuizAttempt, 'id'>)})),
+      resources: resourcesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<ResourceItem, 'id'>)})),
+      inquiries,
+      tutorInvites,
+      publicTutors,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'portal');
+  }
+}
+
+export async function createCourse(input: {
+  title: string;
+  subject: SubjectCategory;
+  level: string;
+  format: ClassFormat;
+  tutorName: string;
+  schedule: string;
+  monthlyFee: number;
+  capacity: number;
+  description: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const id = makeDocId('course');
+  const roomId = sanitizeId(`kb-${input.title}`) || id;
+  try {
+    await setDoc(doc(db, 'courses', id), {
+      title: input.title.trim().slice(0, 120),
+      subject: input.subject,
+      level: input.level.trim().slice(0, 60),
+      format: input.format,
+      tutorName: input.tutorName.trim().slice(0, 100),
+      schedule: input.schedule.trim().slice(0, 120),
+      monthlyFee: Math.max(0, Math.min(10000, Number(input.monthlyFee) || 0)),
+      capacity: Math.max(1, Math.min(100, Number(input.capacity) || 6)),
+      enrolledCount: 0,
+      roomId,
+      description: input.description.trim().slice(0, 600),
+      isPublic: true,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `courses/${id}`);
+  }
+}
+
+export async function updateAllCourseFees(courseIds: string[], monthlyFee: number): Promise<void> {
+  if (courseIds.length === 0) return;
+  const batch = writeBatch(db);
+  for (const id of courseIds) {
+    batch.update(doc(db, 'courses', id), {
+      monthlyFee: Math.max(0, Math.min(50000, Number(monthlyFee) || 0)),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'courses');
+  }
+}
+
+export async function createStudent(input: {
+  fullName: string;
+  gradeLevel: string;
+  parentUid?: string;
+  parentName: string;
+  parentEmail: string;
+  primaryCourse: string;
+  monthlyFeeDue: number;
+  status: StudentStatus;
+  notes: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const id = makeDocId('stu');
+  try {
+    await setDoc(doc(db, 'students', id), {
+      fullName: input.fullName.trim().slice(0, 100),
+      gradeLevel: input.gradeLevel.trim().slice(0, 40),
+      parentUid: (input.parentUid || '').trim().slice(0, 128),
+      parentName: input.parentName.trim().slice(0, 100),
+      parentEmail: input.parentEmail.trim().slice(0, 160),
+      primaryCourse: input.primaryCourse.trim().slice(0, 120),
+      attendanceRate: 100,
+      feeStatus: 'Pending' as FeeStatus,
+      monthlyFeeDue: Math.max(0, Math.min(20000, Number(input.monthlyFeeDue) || 0)),
+      status: input.status,
+      notes: input.notes.trim().slice(0, 500),
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `students/${id}`);
+  }
+}
+
+export async function updateStudentFeeStatus(studentId: string, feeStatus: FeeStatus): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'students', studentId), {
+      feeStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `students/${studentId}`);
+  }
+}
+
+export async function deleteStudentRecord(studentId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'students', studentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `students/${studentId}`);
+  }
+}
+
+export async function createClassSession(input: {
+  courseId: string;
+  courseTitle: string;
+  subject: string;
+  tutorName: string;
+  dateLabel: string;
+  startTime: string;
+  endTime: string;
+  mode: ClassFormat;
+  meetingProvider: MeetingProvider;
+  meetingUrl: string;
+  status: SessionStatus;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const id = makeDocId('sess');
+  const roomId = sanitizeId(`kb-${input.courseTitle}-${id.slice(-4)}`) || id;
+  try {
+    await setDoc(doc(db, 'sessions', id), {
+      courseId: input.courseId.slice(0, 128),
+      courseTitle: input.courseTitle.trim().slice(0, 120),
+      subject: input.subject.trim().slice(0, 60),
+      tutorName: input.tutorName.trim().slice(0, 100),
+      dateLabel: input.dateLabel.trim().slice(0, 40),
+      startTime: input.startTime.trim().slice(0, 20),
+      endTime: input.endTime.trim().slice(0, 20),
+      mode: input.mode,
+      roomId,
+      meetingProvider: input.meetingProvider,
+      meetingUrl: input.meetingUrl.trim().slice(0, 300),
+      status: input.status,
+      visibility: 'enrolled',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `sessions/${id}`);
+  }
+}
+
+export async function updateSessionStatus(sessionId: string, status: SessionStatus): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'sessions', sessionId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `sessions/${sessionId}`);
+  }
+}
+
+export async function logAttendance(input: {
+  sessionId: string;
+  courseTitle: string;
+  studentId: string;
+  studentName: string;
+  parentUid: string;
+  dateLabel: string;
+  status: AttendanceStatus;
+  joinedVia: 'In-Center' | 'Online Classroom' | 'Manual Log';
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const id = makeDocId('att');
+  try {
+    await setDoc(doc(db, 'attendance', id), {
+      sessionId: sanitizeId(input.sessionId) || 'session-1',
+      courseTitle: input.courseTitle.trim().slice(0, 120),
+      studentId: sanitizeId(input.studentId) || uid,
+      studentName: input.studentName.trim().slice(0, 100),
+      parentUid: input.parentUid.slice(0, 128),
+      dateLabel: input.dateLabel.trim().slice(0, 40),
+      status: input.status,
+      joinedVia: input.joinedVia,
+      recordedByUid: uid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `attendance/${id}`);
+  }
+}
+
+export async function createAssessment(input: {
+  studentId: string;
+  studentName: string;
+  parentUid: string;
+  courseTitle: string;
+  title: string;
+  score: number;
+  maxScore: number;
+  gradeLabel: string;
+  feedback: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const id = makeDocId('grade');
+  const maxScore = Math.max(1, Math.min(1000, Number(input.maxScore) || 100));
+  const score = Math.max(0, Math.min(maxScore, Number(input.score) || 0));
+  try {
+    await setDoc(doc(db, 'assessments', id), {
+      studentId: input.studentId,
+      studentName: input.studentName.trim().slice(0, 100),
+      parentUid: input.parentUid.slice(0, 128),
+      courseTitle: input.courseTitle.trim().slice(0, 120),
+      title: input.title.trim().slice(0, 120),
+      score,
+      maxScore,
+      gradeLabel: input.gradeLabel.trim().slice(0, 16),
+      feedback: input.feedback.trim().slice(0, 600),
+      authorUid: uid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `assessments/${id}`);
+  }
+}
+
+export async function createInvoice(input: {
+  studentId: string;
+  studentName: string;
+  parentUid: string;
+  periodLabel: string;
+  amount: number;
+  dueDate: string;
+  status: FeeStatus;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const id = makeDocId('inv');
+  try {
+    await setDoc(doc(db, 'invoices', id), {
+      studentId: input.studentId,
+      studentName: input.studentName.trim().slice(0, 100),
+      parentUid: input.parentUid.slice(0, 128),
+      periodLabel: input.periodLabel.trim().slice(0, 60),
+      amount: Math.max(0, Math.min(50000, Number(input.amount) || 0)),
+      dueDate: input.dueDate.trim().slice(0, 30),
+      status: input.status,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `invoices/${id}`);
+  }
+}
+
+export async function updateInvoiceStatus(invoiceId: string, status: FeeStatus): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'invoices', invoiceId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `invoices/${invoiceId}`);
+  }
+}
+
+export async function createResource(input: {
+  courseTitle: string;
+  title: string;
+  kind: ResourceKind;
+  url: string;
+  summary: string;
+  authorName: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const id = makeDocId('res');
+  try {
+    await setDoc(doc(db, 'resources', id), {
+      courseTitle: input.courseTitle.trim().slice(0, 120),
+      title: input.title.trim().slice(0, 120),
+      kind: input.kind,
+      url: input.url.trim().slice(0, 300),
+      summary: input.summary.trim().slice(0, 400),
+      visibility: 'enrolled',
+      authorUid: uid,
+      authorName: input.authorName.trim().slice(0, 100),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `resources/${id}`);
+  }
+}
+
+export async function deleteResource(resourceId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'resources', resourceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `resources/${resourceId}`);
+  }
+}
+
+export async function updateInquiryStatus(inquiryId: string, status: InquiryStatus): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'inquiries', inquiryId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `inquiries/${inquiryId}`);
+  }
+}
+
+export async function submitMobileMoneyPayment(input: {
+  invoiceId: string;
+  studentName: string;
+  periodLabel: string;
+  network: MobileMoneyNetwork;
+  senderPhone: string;
+  reference: string;
+  amount: number;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const id = makeDocId('pay');
+  const receiptNumber = `KB-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  try {
+    await setDoc(doc(db, 'payments', id), {
+      invoiceId: sanitizeId(input.invoiceId) || 'invoice-manual',
+      studentName: input.studentName.trim().slice(0, 100),
+      parentUid: uid,
+      network: input.network,
+      senderPhone: input.senderPhone.trim().slice(0, 30),
+      reference: input.reference.trim().slice(0, 60),
+      amount: Math.max(1, Math.min(50000, Number(input.amount) || 0)),
+      status: 'Submitted' as PaymentStatus,
+      receiptNumber,
+      periodLabel: input.periodLabel.trim().slice(0, 60),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `payments/${id}`);
+  }
+}
+
+export async function verifyMobileMoneyPayment(
+  paymentId: string,
+  invoiceId: string,
+  status: PaymentStatus,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'payments', paymentId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+    if (status === 'Verified' && invoiceId && invoiceId !== 'invoice-manual') {
+      try {
+        await updateDoc(doc(db, 'invoices', invoiceId), {
+          status: 'Paid',
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Invoice may have been deleted or removed separately; receipt stays Verified
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `payments/${paymentId}`);
+  }
+}
+
+export async function saveQuizAttempt(input: {
+  studentName: string;
+  subject: string;
+  quizTitle: string;
+  score: number;
+  totalQuestions: number;
+  eczGrade: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const id = makeDocId('quiz');
+  try {
+    await setDoc(doc(db, 'quizAttempts', id), {
+      studentUid: uid,
+      studentName: input.studentName.trim().slice(0, 100),
+      subject: input.subject.trim().slice(0, 60),
+      quizTitle: input.quizTitle.trim().slice(0, 120),
+      score: Math.max(0, Math.min(200, Math.round(input.score))),
+      totalQuestions: Math.max(1, Math.min(200, Math.round(input.totalQuestions))),
+      eczGrade: input.eczGrade.trim().slice(0, 30),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `quizAttempts/${id}`);
+  }
+}
+
+export async function createTutorInvite(input: {
+  email: string;
+  fullName: string;
+  subjectArea: string;
+  phone: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const cleanEmail = input.email.trim().toLowerCase().slice(0, 160);
+  const id = emailInviteKey(cleanEmail);
+  try {
+    await setDoc(doc(db, 'tutorInvites', id), {
+      email: cleanEmail,
+      fullName: input.fullName.trim().slice(0, 100),
+      subjectArea: input.subjectArea.trim().slice(0, 100),
+      phone: input.phone.trim().slice(0, 40),
+      status: 'Invited',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `tutorInvites/${id}`);
+  }
+}
+
+export async function deleteTutorInvite(inviteId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'tutorInvites', inviteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `tutorInvites/${inviteId}`);
+  }
+}
+
+export async function upsertPublicTutor(input: {
+  id: string;
+  fullName: string;
+  roleTitle: string;
+  credentials: string;
+  subjects: string;
+  bio: string;
+  photoUrl: string;
+  isPublic: boolean;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const cleanId = sanitizeId(input.id) || makeDocId('tutor');
+  const rawPhoto = input.photoUrl.trim();
+  const safePhoto = rawPhoto && /^https?:\/\//i.test(rawPhoto) ? rawPhoto.slice(0, 300) : '';
+  const ref = doc(db, 'publicTutors', cleanId);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        fullName: input.fullName.trim().slice(0, 100),
+        roleTitle: input.roleTitle.trim().slice(0, 100) || 'Subject Tutor',
+        credentials: input.credentials.trim().slice(0, 140),
+        subjects: input.subjects.trim().slice(0, 140),
+        bio: input.bio.trim().slice(0, 400),
+        photoUrl: safePhoto,
+        isPublic: input.isPublic,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        fullName: input.fullName.trim().slice(0, 100),
+        roleTitle: input.roleTitle.trim().slice(0, 100) || 'Subject Tutor',
+        credentials: input.credentials.trim().slice(0, 140),
+        subjects: input.subjects.trim().slice(0, 140),
+        bio: input.bio.trim().slice(0, 400),
+        photoUrl: safePhoto,
+        isPublic: input.isPublic,
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `publicTutors/${cleanId}`);
+  }
+}
+
+export async function deletePublicTutor(tutorId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'publicTutors', tutorId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `publicTutors/${tutorId}`);
+  }
+}
+
+export async function seedSampleCenterData(): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const batch = writeBatch(db);
+
+  for (const c of PUBLIC_COURSES_FALLBACK.slice(0, 4)) {
+    batch.set(doc(db, 'courses', c.id), {
+      title: c.title,
+      subject: c.subject,
+      level: c.level,
+      format: c.format,
+      tutorName: c.tutorName,
+      schedule: c.schedule,
+      monthlyFee: c.monthlyFee,
+      capacity: c.capacity,
+      enrolledCount: c.enrolledCount,
+      roomId: c.roomId,
+      description: c.description,
+      isPublic: true,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.set(doc(db, 'students', 'stu-chibesa-mulenga'), {
+    fullName: 'Chibesa Mulenga',
+    gradeLevel: 'Grade 12',
+    parentUid: uid,
+    parentName: 'Mrs. G. Mulenga',
+    parentEmail: 'g.mulenga@example.zm',
+    primaryCourse: 'ECZ Mathematics (4024) — SC & GCE',
+    attendanceRate: 96,
+    feeStatus: 'Paid',
+    monthlyFeeDue: 100,
+    status: 'Active',
+    notes: 'Targeting Distinction (1) in ECZ Paper 1 & 2; strong on trigonometry.',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'students', 'stu-mutinta-hachonda'), {
+    fullName: 'Mutinta Hachonda',
+    gradeLevel: 'Grade 11',
+    parentUid: uid,
+    parentName: 'Mr. C. Hachonda',
+    parentEmail: 'c.hachonda@example.zm',
+    primaryCourse: 'Pure Physics & Chemistry (5054 / 5070)',
+    attendanceRate: 92,
+    feeStatus: 'Pending',
+    monthlyFeeDue: 100,
+    status: 'Active',
+    notes: 'Actively participates in online live whiteboard sessions from home.',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'sessions', 'sess-ecz-maths-live'), {
+    courseId: 'course-ecz-maths-4024',
+    courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
+    subject: 'Mathematics',
+    tutorName: 'Mr. Lovewel Moonze',
+    dateLabel: 'Today',
+    startTime: '16:30',
+    endTime: '18:00',
+    mode: 'Hybrid',
+    roomId: 'kb-monze-maths-4024',
+    meetingProvider: 'Jitsi Built-In',
+    meetingUrl: '',
+    status: 'Live',
+    visibility: 'enrolled',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'sessions', 'sess-pure-sciences'), {
+    courseId: 'course-pure-sciences',
+    courseTitle: 'Pure Physics & Chemistry (5054 / 5070)',
+    subject: 'Sciences',
+    tutorName: 'Mr. Lovewel Moonze',
+    dateLabel: 'Tomorrow',
+    startTime: '16:00',
+    endTime: '17:30',
+    mode: 'Online Live',
+    roomId: 'kb-monze-sciences',
+    meetingProvider: 'Jitsi Built-In',
+    meetingUrl: '',
+    status: 'Scheduled',
+    visibility: 'enrolled',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'assessments', 'grade-chibesa-mock'), {
+    studentId: 'stu-chibesa-mulenga',
+    studentName: 'Chibesa Mulenga',
+    parentUid: uid,
+    courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
+    title: 'ECZ Mock Paper 2 — Trigonometry & Matrices',
+    score: 86,
+    maxScore: 100,
+    gradeLabel: '1 – Distinction',
+    feedback: 'Clear method marks across Section B. Double-check bearing angle rounding.',
+    authorUid: uid,
+    createdAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'invoices', 'inv-term1-chibesa'), {
+    studentId: 'stu-chibesa-mulenga',
+    studentName: 'Chibesa Mulenga',
+    parentUid: uid,
+    periodLabel: 'Term 1 — January',
+    amount: 100,
+    dueDate: '2027-01-12',
+    status: 'Paid',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'invoices', 'inv-term1-mutinta'), {
+    studentId: 'stu-mutinta-hachonda',
+    studentName: 'Mutinta Hachonda',
+    parentUid: uid,
+    periodLabel: 'Term 1 — January',
+    amount: 100,
+    dueDate: '2027-01-12',
+    status: 'Pending',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'resources', 'res-ecz-maths-pack'), {
+    courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
+    title: 'ECZ Paper 2 Past Questions (2021–2025)',
+    kind: 'Past Paper',
+    url: '',
+    summary: 'Graded ECZ past-paper practice pack covering matrices, vectors, linear programming, and circle theorems.',
+    visibility: 'enrolled',
+    authorUid: uid,
+    authorName: 'Mr. Lovewel Moonze',
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'seed');
+  }
+}

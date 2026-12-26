@@ -1,0 +1,316 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated portal user profile with role and contact info.",
+      "type": "object",
+      "properties": {
+        "uid": {"type": "string", "maxLength": 128},
+        "displayName": {"type": "string", "minLength": 1, "maxLength": 100},
+        "email": {"type": "string", "format": "email", "maxLength": 160},
+        "role": {"type": "string", "enum": ["admin", "tutor", "parent", "student"]},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registry document identifying center administrators.",
+      "type": "object",
+      "properties": {
+        "uid": {"type": "string", "maxLength": 128},
+        "email": {"type": "string", "format": "email", "maxLength": 160},
+        "grantedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Academic tuition program offered in-center and online.",
+      "type": "object",
+      "properties": {
+        "title": {"type": "string", "minLength": 2, "maxLength": 120},
+        "subject": {"type": "string", "enum": ["Mathematics", "Sciences", "English", "Exam Prep", "Languages"]},
+        "level": {"type": "string", "minLength": 2, "maxLength": 60},
+        "format": {"type": "string", "enum": ["In-Center", "Online Live", "Hybrid"]},
+        "tutorName": {"type": "string", "minLength": 2, "maxLength": 100},
+        "schedule": {"type": "string", "minLength": 2, "maxLength": 120},
+        "monthlyFee": {"type": "number"},
+        "capacity": {"type": "number"},
+        "enrolledCount": {"type": "number"},
+        "roomId": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 64},
+        "description": {"type": "string", "maxLength": 600},
+        "isPublic": {"type": "boolean"},
+        "createdByUid": {"type": "string", "maxLength": 128},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["title", "subject", "level", "format", "tutorName", "schedule", "monthlyFee", "capacity", "enrolledCount", "roomId", "description", "isPublic", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Enrolled student roster record owned by center admin and visible to linked parent.",
+      "type": "object",
+      "properties": {
+        "fullName": {"type": "string", "minLength": 2, "maxLength": 100},
+        "gradeLevel": {"type": "string", "minLength": 1, "maxLength": 40},
+        "parentUid": {"type": "string", "maxLength": 128},
+        "parentName": {"type": "string", "minLength": 2, "maxLength": 100},
+        "parentEmail": {"type": "string", "format": "email", "maxLength": 160},
+        "primaryCourse": {"type": "string", "minLength": 2, "maxLength": 120},
+        "attendanceRate": {"type": "number"},
+        "feeStatus": {"type": "string", "enum": ["Paid", "Pending", "Overdue"]},
+        "monthlyFeeDue": {"type": "number"},
+        "status": {"type": "string", "enum": ["Active", "Trial", "Paused"]},
+        "notes": {"type": "string", "maxLength": 500},
+        "createdByUid": {"type": "string", "maxLength": 128},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["fullName", "gradeLevel", "parentUid", "parentName", "parentEmail", "primaryCourse", "attendanceRate", "feeStatus", "monthlyFeeDue", "status", "notes", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ClassSession": {
+      "title": "ClassSession",
+      "description": "Scheduled tuition session with integrated live classroom room reference.",
+      "type": "object",
+      "properties": {
+        "courseId": {"type": "string", "maxLength": 128},
+        "courseTitle": {"type": "string", "minLength": 2, "maxLength": 120},
+        "subject": {"type": "string", "minLength": 2, "maxLength": 60},
+        "tutorName": {"type": "string", "minLength": 2, "maxLength": 100},
+        "dateLabel": {"type": "string", "minLength": 2, "maxLength": 40},
+        "startTime": {"type": "string", "minLength": 2, "maxLength": 20},
+        "endTime": {"type": "string", "minLength": 2, "maxLength": 20},
+        "mode": {"type": "string", "enum": ["Online Live", "In-Center", "Hybrid"]},
+        "roomId": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 64},
+        "meetingProvider": {"type": "string", "enum": ["Jitsi Built-In", "Zoom", "Google Meet"]},
+        "meetingUrl": {"type": "string", "maxLength": 300},
+        "status": {"type": "string", "enum": ["Scheduled", "Live", "Completed", "Cancelled"]},
+        "visibility": {"type": "string", "enum": ["enrolled"]},
+        "createdByUid": {"type": "string", "maxLength": 128},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["courseId", "courseTitle", "subject", "tutorName", "dateLabel", "startTime", "endTime", "mode", "roomId", "meetingProvider", "meetingUrl", "status", "visibility", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Attendance log entry for a student in a specific session.",
+      "type": "object",
+      "properties": {
+        "sessionId": {"type": "string", "maxLength": 128},
+        "courseTitle": {"type": "string", "maxLength": 120},
+        "studentId": {"type": "string", "maxLength": 128},
+        "studentName": {"type": "string", "maxLength": 100},
+        "parentUid": {"type": "string", "maxLength": 128},
+        "dateLabel": {"type": "string", "maxLength": 40},
+        "status": {"type": "string", "enum": ["Present", "Late", "Absent"]},
+        "joinedVia": {"type": "string", "enum": ["In-Center", "Online Classroom", "Manual Log"]},
+        "recordedByUid": {"type": "string", "maxLength": 128},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["sessionId", "courseTitle", "studentId", "studentName", "parentUid", "dateLabel", "status", "joinedVia", "recordedByUid", "createdAt"]
+    },
+    "Assessment": {
+      "title": "Assessment",
+      "description": "Student assessment score and tutor feedback note.",
+      "type": "object",
+      "properties": {
+        "studentId": {"type": "string", "maxLength": 128},
+        "studentName": {"type": "string", "maxLength": 100},
+        "parentUid": {"type": "string", "maxLength": 128},
+        "courseTitle": {"type": "string", "maxLength": 120},
+        "title": {"type": "string", "minLength": 2, "maxLength": 120},
+        "score": {"type": "number"},
+        "maxScore": {"type": "number"},
+        "gradeLabel": {"type": "string", "maxLength": 16},
+        "feedback": {"type": "string", "maxLength": 600},
+        "authorUid": {"type": "string", "maxLength": 128},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["studentId", "studentName", "parentUid", "courseTitle", "title", "score", "maxScore", "gradeLabel", "feedback", "authorUid", "createdAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Tuition fee invoice record.",
+      "type": "object",
+      "properties": {
+        "studentId": {"type": "string", "maxLength": 128},
+        "studentName": {"type": "string", "maxLength": 100},
+        "parentUid": {"type": "string", "maxLength": 128},
+        "periodLabel": {"type": "string", "maxLength": 60},
+        "amount": {"type": "number"},
+        "dueDate": {"type": "string", "maxLength": 30},
+        "status": {"type": "string", "enum": ["Paid", "Pending", "Overdue"]},
+        "createdByUid": {"type": "string", "maxLength": 128},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["studentId", "studentName", "parentUid", "periodLabel", "amount", "dueDate", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ResourceItem": {
+      "title": "ResourceItem",
+      "description": "Course handout, worksheet, or recorded class link.",
+      "type": "object",
+      "properties": {
+        "courseTitle": {"type": "string", "maxLength": 120},
+        "title": {"type": "string", "minLength": 2, "maxLength": 120},
+        "kind": {"type": "string", "enum": ["Worksheet", "Lesson Notes", "Recording", "Past Paper"]},
+        "url": {"type": "string", "maxLength": 300},
+        "summary": {"type": "string", "maxLength": 400},
+        "visibility": {"type": "string", "enum": ["enrolled"]},
+        "authorUid": {"type": "string", "maxLength": 128},
+        "authorName": {"type": "string", "maxLength": 100},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["courseTitle", "title", "kind", "url", "summary", "visibility", "authorUid", "authorName", "createdAt"]
+    },
+    "Inquiry": {
+      "title": "Inquiry",
+      "description": "Public trial-class booking request or parent inquiry.",
+      "type": "object",
+      "properties": {
+        "parentName": {"type": "string", "minLength": 2, "maxLength": 100},
+        "email": {"type": "string", "format": "email", "maxLength": 160},
+        "phone": {"type": "string", "maxLength": 40},
+        "studentName": {"type": "string", "minLength": 1, "maxLength": 100},
+        "gradeLevel": {"type": "string", "maxLength": 40},
+        "subjectInterest": {"type": "string", "maxLength": 100},
+        "preferredMode": {"type": "string", "enum": ["In-Center", "Online Live", "Hybrid"]},
+        "message": {"type": "string", "maxLength": 800},
+        "status": {"type": "string", "enum": ["New", "Contacted", "Booked", "Enrolled"]},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["parentName", "email", "phone", "studentName", "gradeLevel", "subjectInterest", "preferredMode", "message", "status", "createdAt", "updatedAt"]
+    },
+    "PaymentReceipt": {
+      "title": "PaymentReceipt",
+      "description": "Mobile Money (MTN MoMo, Airtel Money, Zamtel Kwacha) payment reference and receipt.",
+      "type": "object",
+      "properties": {
+        "invoiceId": {"type": "string", "maxLength": 128},
+        "studentName": {"type": "string", "minLength": 1, "maxLength": 100},
+        "parentUid": {"type": "string", "maxLength": 128},
+        "network": {"type": "string", "enum": ["MTN MoMo", "Airtel Money", "Zamtel Kwacha"]},
+        "senderPhone": {"type": "string", "minLength": 6, "maxLength": 30},
+        "reference": {"type": "string", "minLength": 4, "maxLength": 60},
+        "amount": {"type": "number"},
+        "status": {"type": "string", "enum": ["Submitted", "Verified", "Rejected"]},
+        "receiptNumber": {"type": "string", "maxLength": 40},
+        "periodLabel": {"type": "string", "maxLength": 60},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["invoiceId", "studentName", "parentUid", "network", "senderPhone", "reference", "amount", "status", "receiptNumber", "periodLabel", "createdAt", "updatedAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Completed ECZ past-paper practice quiz attempt.",
+      "type": "object",
+      "properties": {
+        "studentUid": {"type": "string", "maxLength": 128},
+        "studentName": {"type": "string", "minLength": 1, "maxLength": 100},
+        "subject": {"type": "string", "minLength": 2, "maxLength": 60},
+        "quizTitle": {"type": "string", "minLength": 2, "maxLength": 120},
+        "score": {"type": "number"},
+        "totalQuestions": {"type": "number"},
+        "eczGrade": {"type": "string", "maxLength": 30},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["studentUid", "studentName", "subject", "quizTitle", "score", "totalQuestions", "eczGrade", "createdAt"]
+    },
+    "TutorInvite": {
+      "title": "TutorInvite",
+      "description": "Admin-approved tutor login record allowing verified staff Google accounts tutor privileges.",
+      "type": "object",
+      "properties": {
+        "email": {"type": "string", "format": "email", "maxLength": 160},
+        "fullName": {"type": "string", "minLength": 2, "maxLength": 100},
+        "subjectArea": {"type": "string", "minLength": 2, "maxLength": 100},
+        "phone": {"type": "string", "maxLength": 40},
+        "status": {"type": "string", "enum": ["Active", "Invited"]},
+        "createdByUid": {"type": "string", "maxLength": 128},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["email", "fullName", "subjectArea", "phone", "status", "createdByUid", "createdAt"]
+    },
+    "PublicTutor": {
+      "title": "PublicTutor",
+      "description": "Non-PII public tutor card synced from Staff & Tutors to the public KingsBridge website.",
+      "type": "object",
+      "properties": {
+        "fullName": {"type": "string", "minLength": 2, "maxLength": 100},
+        "roleTitle": {"type": "string", "minLength": 2, "maxLength": 100},
+        "credentials": {"type": "string", "maxLength": 140},
+        "subjects": {"type": "string", "minLength": 2, "maxLength": 140},
+        "bio": {"type": "string", "maxLength": 400},
+        "photoUrl": {"type": "string", "maxLength": 300},
+        "isPublic": {"type": "boolean"},
+        "createdByUid": {"type": "string", "maxLength": 128},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["fullName", "roleTitle", "credentials", "subjects", "bio", "photoUrl", "isPublic", "createdByUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {"$ref": "#/entities/UserProfile"},
+      "description": "User profile records with strict owner/admin read isolation."
+    },
+    "/admins/{adminUid}": {
+      "schema": {"$ref": "#/entities/AdminRecord"},
+      "description": "Administrator registry."
+    },
+    "/courses/{courseId}": {
+      "schema": {"$ref": "#/entities/Course"},
+      "description": "Public tuition program catalog."
+    },
+    "/students/{studentId}": {
+      "schema": {"$ref": "#/entities/Student"},
+      "description": "Enrolled student records."
+    },
+    "/sessions/{sessionId}": {
+      "schema": {"$ref": "#/entities/ClassSession"},
+      "description": "Scheduled class sessions linked to online classroom rooms."
+    },
+    "/attendance/{recordId}": {
+      "schema": {"$ref": "#/entities/AttendanceRecord"},
+      "description": "Attendance logs for in-center and online classes."
+    },
+    "/assessments/{assessmentId}": {
+      "schema": {"$ref": "#/entities/Assessment"},
+      "description": "Student grades and tutor progress feedback."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": {"$ref": "#/entities/Invoice"},
+      "description": "Tuition fee invoices."
+    },
+    "/resources/{resourceId}": {
+      "schema": {"$ref": "#/entities/ResourceItem"},
+      "description": "Lesson notes, worksheets, and recordings."
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": {"$ref": "#/entities/Inquiry"},
+      "description": "Public trial-class booking requests and parent inquiries."
+    },
+    "/payments/{paymentId}": {
+      "schema": {"$ref": "#/entities/PaymentReceipt"},
+      "description": "Mobile Money payment submissions and official receipts."
+    },
+    "/quizAttempts/{attemptId}": {
+      "schema": {"$ref": "#/entities/QuizAttempt"},
+      "description": "Completed ECZ past-paper practice quiz scores."
+    },
+    "/tutorInvites/{inviteId}": {
+      "schema": {"$ref": "#/entities/TutorInvite"},
+      "description": "Approved tutor email allowlist for tutor-specific logins."
+    },
+    "/publicTutors/{tutorId}": {
+      "schema": {"$ref": "#/entities/PublicTutor"},
+      "description": "Non-PII public website tutor profiles synced from Staff & Tutors."
+    }
+  }
+}
