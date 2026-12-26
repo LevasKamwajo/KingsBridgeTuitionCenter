@@ -277,6 +277,52 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidClassRoom(data) {
+      return data.keys().hasAll(['roomId', 'boardTheme', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'boardTheme', 'updatedAt'])
+        && isValidId(data.roomId) && data.roomId.size() <= 64
+        && data.boardTheme in ['whiteboard', 'chalkboard', 'grid']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWhiteboardStroke(data) {
+      return data.keys().hasAll(['tool', 'color', 'width', 'pointsJson', 'startX', 'startY', 'endX', 'endY', 'text', 'authorId', 'authorName', 'createdAt'])
+        && data.keys().hasOnly(['tool', 'color', 'width', 'pointsJson', 'startX', 'startY', 'endX', 'endY', 'text', 'authorId', 'authorName', 'createdAt'])
+        && data.tool in ['pen', 'highlighter', 'eraser', 'line', 'rect', 'circle', 'text']
+        && isNonEmptyStr(data.color, 1, 24)
+        && data.width is number && data.width >= 1 && data.width <= 40
+        && isStrMax(data.pointsJson, 16000)
+        && data.startX is number && data.startX >= 0 && data.startX <= 1
+        && data.startY is number && data.startY >= 0 && data.startY <= 1
+        && data.endX is number && data.endX >= 0 && data.endX <= 1
+        && data.endY is number && data.endY >= 0 && data.endY <= 1
+        && isStrMax(data.text, 200)
+        && isValidId(data.authorId)
+        && isNonEmptyStr(data.authorName, 1, 80)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoomMessage(data) {
+      return data.keys().hasAll(['senderId', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && data.keys().hasOnly(['senderId', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && isValidId(data.senderId)
+        && isNonEmptyStr(data.senderName, 1, 80)
+        && isNonEmptyStr(data.senderRole, 1, 40)
+        && isNonEmptyStr(data.text, 1, 600)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoomParticipant(data) {
+      return data.keys().hasAll(['uid', 'name', 'role', 'color', 'handRaised', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'role', 'color', 'handRaised', 'updatedAt'])
+        && isValidId(data.uid)
+        && isNonEmptyStr(data.name, 1, 80)
+        && isNonEmptyStr(data.role, 1, 40)
+        && isNonEmptyStr(data.color, 1, 24)
+        && data.handRaised is bool
+        && data.updatedAt is timestamp;
+    }
+
     // Users collection (PII isolated to owner or admin)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
@@ -515,6 +561,63 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'message', 'preferredMode', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(inquiryId);
+    }
+
+    // Live classroom real-time sync (verified KingsBridge members only)
+    match /classRooms/{roomId} {
+      allow get: if isVerified() && isValidId(roomId) && roomId.size() <= 64;
+      allow list: if isStaff();
+      allow create: if isVerified() && isValidId(roomId) && roomId.size() <= 64
+        && isValidClassRoom(incoming())
+        && incoming().roomId == roomId
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(roomId) && roomId.size() <= 64
+        && isValidClassRoom(incoming())
+        && incoming().roomId == existing().roomId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['boardTheme', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(roomId);
+
+      match /strokes/{strokeId} {
+        allow get: if isVerified() && isValidId(roomId) && isValidId(strokeId);
+        allow list: if isVerified() && isValidId(roomId);
+        allow create: if isVerified() && isValidId(roomId) && isValidId(strokeId)
+          && isValidWhiteboardStroke(incoming())
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(roomId) && isValidId(strokeId)
+          && (isStaff() || existing().authorId == request.auth.uid);
+      }
+
+      match /messages/{messageId} {
+        allow get: if isVerified() && isValidId(roomId) && isValidId(messageId);
+        allow list: if isVerified() && isValidId(roomId);
+        allow create: if isVerified() && isValidId(roomId) && isValidId(messageId)
+          && isValidRoomMessage(incoming())
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(roomId) && isValidId(messageId);
+      }
+
+      match /participants/{participantUid} {
+        allow get: if isVerified() && isValidId(roomId) && isValidId(participantUid);
+        allow list: if isVerified() && isValidId(roomId);
+        allow create: if isVerified() && isValidId(roomId) && isValidId(participantUid)
+          && request.auth.uid == participantUid
+          && isValidRoomParticipant(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(roomId) && isValidId(participantUid)
+          && request.auth.uid == participantUid
+          && isValidRoomParticipant(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'color', 'handRaised', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(roomId) && isValidId(participantUid)
+          && (request.auth.uid == participantUid || isAdmin());
+      }
     }
   }
 }

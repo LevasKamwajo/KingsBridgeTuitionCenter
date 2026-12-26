@@ -21,58 +21,25 @@ import {
   Check,
 } from 'lucide-react';
 import type {ClassSession, ResourceItem} from '../types';
+import {
+  clearClassroomStrokes,
+  deleteClassroomStroke,
+  removeClassroomParticipant,
+  sanitizeClassroomId,
+  saveClassroomStroke,
+  saveRoomTheme,
+  sendClassroomMessage,
+  subscribeToClassroom,
+  upsertClassroomParticipant,
+  type BoardTheme,
+  type ClassroomMessage as ChatMessage,
+  type ClassroomParticipant as Participant,
+  type ClassroomStroke as WhiteboardStroke,
+  type DrawTool,
+  type StrokePoint,
+} from '../lib/classroomService';
 
-type DrawTool = 'pen' | 'highlighter' | 'eraser' | 'line' | 'rect' | 'circle' | 'text';
-type BoardTheme = 'whiteboard' | 'chalkboard' | 'grid';
-
-interface StrokePoint {
-  x: number;
-  y: number;
-}
-
-interface WhiteboardStroke {
-  id: string;
-  tool: DrawTool;
-  color: string;
-  width: number;
-  points?: StrokePoint[];
-  startX?: number;
-  startY?: number;
-  endX?: number;
-  endY?: number;
-  text?: string;
-  authorId: string;
-  authorName: string;
-  createdAt: number;
-}
-
-interface ChatMessage {
-  id: string;
-  senderId: string;
-  senderName: string;
-  senderRole: string;
-  text: string;
-  timestamp: number;
-}
-
-interface Participant {
-  clientId: string;
-  userId: string;
-  name: string;
-  role: string;
-  color: string;
-  handRaised: boolean;
-  joinedAt: number;
-}
-
-interface RemoteCursor {
-  clientId: string;
-  name: string;
-  color: string;
-  x: number;
-  y: number;
-  updatedAt: number;
-}
+const PARTICIPANT_COLORS = ['#0F4C3A', '#1D4ED8', '#9C7125', '#7C3AED', '#BE123C', '#0369A1'];
 
 interface LiveClassroomViewProps {
   session: ClassSession;
@@ -107,147 +74,95 @@ export function LiveClassroomView({
   const [strokes, setStrokes] = useState<WhiteboardStroke[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [participants, setParticipants] = useState<Participant[]>([]);
-  const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursor>>({});
   const [chatInput, setChatInput] = useState('');
   const [connected, setConnected] = useState(false);
+  const [syncError, setSyncError] = useState('');
   const [handRaised, setHandRaised] = useState(false);
   const [attendanceSaved, setAttendanceSaved] = useState(false);
   const [attendanceBusy, setAttendanceBusy] = useState(false);
   const [textDraft, setTextDraft] = useState<{x: number; y: number; value: string} | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
-  const clientIdRef = useRef(`c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
   const isDrawingRef = useRef(false);
   const activeStrokeRef = useRef<WhiteboardStroke | null>(null);
-  const lastCursorSentRef = useRef(0);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
-  const reconnectTimerRef = useRef<number | null>(null);
-  const unmountedRef = useRef(false);
 
-  const roomId = session.roomId || 'kb-general';
+  const roomId = sanitizeClassroomId(session.roomId || 'kb-general');
+  const myColor = PARTICIPANT_COLORS[userId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % PARTICIPANT_COLORS.length];
   const sessionResources = resources.filter(
     (r) => r.courseTitle.toLowerCase() === session.courseTitle.toLowerCase() || resources.length <= 4,
   );
 
-  // WebSocket connection with automatic reconnect
+  // Real-time Firestore classroom sync (works on Netlify, GitHub Pages, and AI Studio)
   useEffect(() => {
-    unmountedRef.current = false;
+    setSyncError('');
+    if (!isAuthenticated) {
+      setConnected(false);
+      setMessages([
+        {
+          id: `welcome-${roomId}`,
+          senderId: 'system',
+          senderName: 'KingsBridge Classroom',
+          senderRole: 'Host',
+          text: 'Preview mode — you can draw locally here or open Live Video. Sign in through the portal to sync the whiteboard and chat live with your tutor and classmates.',
+          timestamp: Date.now(),
+        },
+      ]);
+      setParticipants([
+        {
+          clientId: userId,
+          userId,
+          name: userName,
+          role: userRole,
+          color: myColor,
+          handRaised: false,
+          joinedAt: Date.now(),
+        },
+      ]);
+      return;
+    }
 
-    const connect = () => {
-      if (unmountedRef.current) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/classroom`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setConnected(true);
-        ws.send(
-          JSON.stringify({
-            type: 'room:join',
-            roomId,
-            clientId: clientIdRef.current,
-            userId,
-            name: userName,
-            role: userRole,
-          }),
-        );
-      };
-
-      ws.onmessage = (event) => {
-        let msg: Record<string, unknown>;
-        try {
-          msg = JSON.parse(String(event.data));
-        } catch {
-          return;
+    const unsub = subscribeToClassroom(roomId, {
+      onTheme: (theme) => setBoardTheme(theme),
+      onStrokes: (list) => setStrokes(list),
+      onMessages: (list) => {
+        if (list.length === 0) {
+          setMessages([
+            {
+              id: `welcome-${roomId}`,
+              senderId: 'system',
+              senderName: 'KingsBridge Classroom',
+              senderRole: 'Host',
+              text: 'Live room ready. Draw on the shared whiteboard, switch to Live Video for screen sharing, or ask a question here.',
+              timestamp: Date.now(),
+            },
+          ]);
+        } else {
+          setMessages(list);
         }
+      },
+      onParticipants: (list) => {
+        setParticipants(list);
+        const me = list.find((p) => p.userId === userId);
+        if (me) setHandRaised(me.handRaised);
+      },
+      onStatus: (synced) => setConnected(synced),
+      onError: (message) => setSyncError(message),
+    });
 
-        if (msg.type === 'room:init') {
-          setStrokes((msg.strokes as WhiteboardStroke[]) || []);
-          setMessages((msg.messages as ChatMessage[]) || []);
-          setParticipants((msg.participants as Participant[]) || []);
-          if (msg.boardTheme === 'whiteboard' || msg.boardTheme === 'chalkboard' || msg.boardTheme === 'grid') {
-            setBoardTheme(msg.boardTheme);
-          }
-          const self = msg.self as Participant | undefined;
-          if (self) setHandRaised(Boolean(self.handRaised));
-          return;
-        }
-
-        if (msg.type === 'stroke:added' && msg.stroke) {
-          const incoming = msg.stroke as WhiteboardStroke;
-          setStrokes((prev) => (prev.some((s) => s.id === incoming.id) ? prev : [...prev, incoming]));
-          return;
-        }
-
-        if (msg.type === 'board:sync') {
-          setStrokes((msg.strokes as WhiteboardStroke[]) || []);
-          return;
-        }
-
-        if (msg.type === 'board:theme') {
-          const t = msg.theme;
-          if (t === 'whiteboard' || t === 'chalkboard' || t === 'grid') {
-            setBoardTheme(t);
-          }
-          return;
-        }
-
-        if (msg.type === 'chat:message' && msg.message) {
-          const incoming = msg.message as ChatMessage;
-          setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]));
-          return;
-        }
-
-        if (msg.type === 'presence:update') {
-          const list = (msg.participants as Participant[]) || [];
-          setParticipants(list);
-          const me = list.find((p) => p.clientId === clientIdRef.current);
-          if (me) setHandRaised(me.handRaised);
-          return;
-        }
-
-        if (msg.type === 'cursor:update') {
-          const c = msg as unknown as RemoteCursor;
-          if (c.clientId !== clientIdRef.current) {
-            setRemoteCursors((prev) => ({
-              ...prev,
-              [c.clientId]: {...c, updatedAt: Date.now()},
-            }));
-          }
-          return;
-        }
-
-        if (msg.type === 'cursor:remove') {
-          const cid = String(msg.clientId || '');
-          setRemoteCursors((prev) => {
-            const next = {...prev};
-            delete next[cid];
-            return next;
-          });
-        }
-      };
-
-      ws.onclose = () => {
-        setConnected(false);
-        if (!unmountedRef.current) {
-          reconnectTimerRef.current = window.setTimeout(connect, 2000);
-        }
-      };
-
-      ws.onerror = () => {
-        ws.close();
-      };
-    };
-
-    connect();
+    void upsertClassroomParticipant(roomId, {
+      uid: userId,
+      name: userName,
+      role: userRole,
+      color: myColor,
+      handRaised: false,
+    }).catch((err) => console.error('Could not join roster:', err));
 
     return () => {
-      unmountedRef.current = true;
-      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-      if (wsRef.current) wsRef.current.close();
+      unsub();
+      void removeClassroomParticipant(roomId, userId);
     };
-  }, [roomId, userId, userName, userRole]);
+  }, [isAuthenticated, roomId, userId, userName, userRole, myColor]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({behavior: 'smooth'});
@@ -371,8 +286,10 @@ export function LiveClassroomView({
 
   const emitStroke = (stroke: WhiteboardStroke) => {
     setStrokes((prev) => [...prev, stroke]);
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({type: 'stroke:add', stroke}));
+    if (isAuthenticated) {
+      void saveClassroomStroke(roomId, stroke).catch((err) => {
+        console.error('Could not sync stroke:', err);
+      });
     }
   };
 
@@ -403,15 +320,8 @@ export function LiveClassroomView({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const pt = getNormalizedPoint(e);
-
-    const now = Date.now();
-    if (now - lastCursorSentRef.current > 60 && wsRef.current?.readyState === WebSocket.OPEN) {
-      lastCursorSentRef.current = now;
-      wsRef.current.send(JSON.stringify({type: 'cursor:move', x: pt.x, y: pt.y}));
-    }
-
     if (!isDrawingRef.current || !activeStrokeRef.current) return;
+    const pt = getNormalizedPoint(e);
     const s = activeStrokeRef.current;
     if (s.points) {
       s.points.push(pt);
@@ -430,19 +340,32 @@ export function LiveClassroomView({
     emitStroke(finished);
   };
 
+  const canModerateBoard = !isAuthenticated || userRole === 'Founder / Director' || userRole === 'Tutor';
+
   const handleUndo = () => {
-    const last = [...strokes].reverse().find((s) => s.authorId === userId) || strokes[strokes.length - 1];
+    const ownedLast = [...strokes].reverse().find((s) => s.authorId === userId);
+    const last = canModerateBoard ? ownedLast || strokes[strokes.length - 1] : ownedLast;
     if (!last) return;
     setStrokes((prev) => prev.filter((s) => s.id !== last.id));
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({type: 'stroke:undo', strokeId: last.id}));
+    if (isAuthenticated) {
+      void deleteClassroomStroke(roomId, last.id).catch((err) => {
+        console.error('Could not undo stroke:', err);
+      });
     }
   };
 
   const handleClearBoard = () => {
-    setStrokes([]);
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({type: 'board:clear'}));
+    const targets = canModerateBoard ? strokes : strokes.filter((s) => s.authorId === userId);
+    const ids = targets.map((s) => s.id);
+    if (canModerateBoard) {
+      setStrokes([]);
+    } else {
+      setStrokes((prev) => prev.filter((s) => s.authorId !== userId));
+    }
+    if (isAuthenticated && ids.length > 0) {
+      void clearClassroomStrokes(roomId, ids).catch((err) => {
+        console.error('Could not clear board:', err);
+      });
     }
   };
 
@@ -450,8 +373,10 @@ export function LiveClassroomView({
     setBoardTheme(nextTheme);
     if (nextTheme === 'chalkboard' && color === '#13201B') setColor('#FFFFFF');
     if (nextTheme !== 'chalkboard' && color === '#FFFFFF') setColor('#0F4C3A');
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({type: 'board:theme', theme: nextTheme}));
+    if (isAuthenticated) {
+      void saveRoomTheme(roomId, nextTheme).catch((err) => {
+        console.error('Could not update theme:', err);
+      });
     }
   };
 
@@ -469,8 +394,14 @@ export function LiveClassroomView({
     const trimmed = chatInput.trim();
     if (!trimmed) return;
     const id = `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({type: 'chat:send', id, text: trimmed}));
+    if (isAuthenticated) {
+      void sendClassroomMessage(roomId, {
+        id,
+        senderId: userId,
+        senderName: userName,
+        senderRole: userRole,
+        text: trimmed,
+      }).catch((err) => console.error('Could not send message:', err));
     } else {
       setMessages((prev) => [
         ...prev,
@@ -481,9 +412,16 @@ export function LiveClassroomView({
   };
 
   const handleToggleHand = () => {
-    setHandRaised((v) => !v);
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({type: 'hand:toggle'}));
+    const next = !handRaised;
+    setHandRaised(next);
+    if (isAuthenticated) {
+      void upsertClassroomParticipant(roomId, {
+        uid: userId,
+        name: userName,
+        role: userRole,
+        color: myColor,
+        handRaised: next,
+      }).catch((err) => console.error('Could not toggle hand:', err));
     }
   };
 
@@ -521,7 +459,14 @@ export function LiveClassroomView({
               {session.courseTitle}
             </h1>
             <p className="text-[11px] text-[#52605A] truncate">
-              {session.tutorName} · {session.dateLabel} · {connected ? 'Room Synced' : 'Local Board'}
+              {session.tutorName} · {session.dateLabel} ·{' '}
+              {!isAuthenticated
+                ? 'Local Preview'
+                : syncError
+                  ? 'Offline'
+                  : connected
+                    ? 'Live Synced'
+                    : 'Connecting'}
             </p>
           </div>
         </div>
@@ -741,19 +686,6 @@ export function LiveClassroomView({
                     </button>
                   </form>
                 )}
-                {Object.values(remoteCursors).map((cursor) => (
-                  <div
-                    key={cursor.clientId}
-                    className="pointer-events-none absolute -translate-x-1 -translate-y-1 text-[10px] font-medium px-1.5 py-0.5 rounded text-white whitespace-nowrap shadow-sm"
-                    style={{
-                      left: `${cursor.x * 100}%`,
-                      top: `${cursor.y * 100}%`,
-                      backgroundColor: cursor.color,
-                    }}
-                  >
-                    {cursor.name}
-                  </div>
-                ))}
               </div>
             </>
           ) : (

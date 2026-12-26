@@ -253,6 +253,64 @@
         "updatedAt": {"type": "string", "format": "date-time"}
       },
       "required": ["fullName", "roleTitle", "credentials", "subjects", "bio", "photoUrl", "isPublic", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ClassRoom": {
+      "title": "ClassRoom",
+      "description": "Live classroom state document for board theme and sync metadata.",
+      "type": "object",
+      "properties": {
+        "roomId": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 64},
+        "boardTheme": {"type": "string", "enum": ["whiteboard", "chalkboard", "grid"]},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["roomId", "boardTheme", "updatedAt"]
+    },
+    "WhiteboardStroke": {
+      "title": "WhiteboardStroke",
+      "description": "Single compact whiteboard drawing stroke synced in real time via Firestore.",
+      "type": "object",
+      "properties": {
+        "tool": {"type": "string", "enum": ["pen", "highlighter", "eraser", "line", "rect", "circle", "text"]},
+        "color": {"type": "string", "maxLength": 24},
+        "width": {"type": "number"},
+        "pointsJson": {"type": "string", "maxLength": 16000},
+        "startX": {"type": "number"},
+        "startY": {"type": "number"},
+        "endX": {"type": "number"},
+        "endY": {"type": "number"},
+        "text": {"type": "string", "maxLength": 200},
+        "authorId": {"type": "string", "maxLength": 128},
+        "authorName": {"type": "string", "minLength": 1, "maxLength": 80},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["tool", "color", "width", "pointsJson", "startX", "startY", "endX", "endY", "text", "authorId", "authorName", "createdAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Live classroom chat message.",
+      "type": "object",
+      "properties": {
+        "senderId": {"type": "string", "maxLength": 128},
+        "senderName": {"type": "string", "minLength": 1, "maxLength": 80},
+        "senderRole": {"type": "string", "minLength": 1, "maxLength": 40},
+        "text": {"type": "string", "minLength": 1, "maxLength": 600},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["senderId", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "RoomParticipant": {
+      "title": "RoomParticipant",
+      "description": "Live classroom participant presence and hand-raise state.",
+      "type": "object",
+      "properties": {
+        "uid": {"type": "string", "maxLength": 128},
+        "name": {"type": "string", "minLength": 1, "maxLength": 80},
+        "role": {"type": "string", "minLength": 1, "maxLength": 40},
+        "color": {"type": "string", "maxLength": 24},
+        "handRaised": {"type": "boolean"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["uid", "name", "role", "color", "handRaised", "updatedAt"]
     }
   },
   "firestore": {
@@ -311,6 +369,22 @@
     "/publicTutors/{tutorId}": {
       "schema": {"$ref": "#/entities/PublicTutor"},
       "description": "Non-PII public website tutor profiles synced from Staff & Tutors."
+    },
+    "/classRooms/{roomId}": {
+      "schema": {"$ref": "#/entities/ClassRoom"},
+      "description": "Live classroom shared board theme state."
+    },
+    "/classRooms/{roomId}/strokes/{strokeId}": {
+      "schema": {"$ref": "#/entities/WhiteboardStroke"},
+      "description": "Real-time whiteboard drawing strokes."
+    },
+    "/classRooms/{roomId}/messages/{messageId}": {
+      "schema": {"$ref": "#/entities/RoomMessage"},
+      "description": "Real-time classroom chat messages."
+    },
+    "/classRooms/{roomId}/participants/{participantUid}": {
+      "schema": {"$ref": "#/entities/RoomParticipant"},
+      "description": "Active classroom participants and raise-hand state."
     }
   }
 }
