@@ -592,30 +592,49 @@ export async function createClassSession(input: {
   meetingProvider: MeetingProvider;
   meetingUrl: string;
   status: SessionStatus;
-}): Promise<void> {
+  roomId?: string;
+}): Promise<ClassSession> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Not signed in');
   const id = makeDocId('sess');
-  const roomId = sanitizeId(`kb-${input.courseTitle}-${id.slice(-4)}`) || id;
+  const roomId = sanitizeId(input.roomId || `kb-${input.subject}-${input.courseTitle}-${id.slice(-4)}`) || id;
+  const sessionData: ClassSession = {
+    id,
+    courseId: input.courseId.slice(0, 128),
+    courseTitle: input.courseTitle.trim().slice(0, 120),
+    subject: input.subject.trim().slice(0, 60),
+    tutorName: input.tutorName.trim().slice(0, 100),
+    dateLabel: input.dateLabel.trim().slice(0, 40),
+    startTime: input.startTime.trim().slice(0, 20),
+    endTime: input.endTime.trim().slice(0, 20),
+    mode: input.mode,
+    roomId,
+    meetingProvider: input.meetingProvider,
+    meetingUrl: input.meetingUrl.trim().slice(0, 300),
+    status: input.status,
+    visibility: 'enrolled',
+    createdByUid: uid,
+  };
   try {
     await setDoc(doc(db, 'sessions', id), {
-      courseId: input.courseId.slice(0, 128),
-      courseTitle: input.courseTitle.trim().slice(0, 120),
-      subject: input.subject.trim().slice(0, 60),
-      tutorName: input.tutorName.trim().slice(0, 100),
-      dateLabel: input.dateLabel.trim().slice(0, 40),
-      startTime: input.startTime.trim().slice(0, 20),
-      endTime: input.endTime.trim().slice(0, 20),
-      mode: input.mode,
-      roomId,
-      meetingProvider: input.meetingProvider,
-      meetingUrl: input.meetingUrl.trim().slice(0, 300),
-      status: input.status,
-      visibility: 'enrolled',
+      courseId: sessionData.courseId,
+      courseTitle: sessionData.courseTitle,
+      subject: sessionData.subject,
+      tutorName: sessionData.tutorName,
+      dateLabel: sessionData.dateLabel,
+      startTime: sessionData.startTime,
+      endTime: sessionData.endTime,
+      mode: sessionData.mode,
+      roomId: sessionData.roomId,
+      meetingProvider: sessionData.meetingProvider,
+      meetingUrl: sessionData.meetingUrl,
+      status: sessionData.status,
+      visibility: sessionData.visibility,
       createdByUid: uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    return sessionData;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `sessions/${id}`);
   }

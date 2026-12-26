@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {ArrowLeft, CheckCircle2, Printer, RotateCcw, XCircle} from 'lucide-react';
+import {ArrowLeft, CheckCircle2, LogOut, Printer, RotateCcw, XCircle} from 'lucide-react';
 import {ASSETS, CENTER_CONTACT} from '../lib/catalog';
 import {ECZ_QUIZ_SETS, calculateEczGrade, type QuizSet} from '../lib/eczQuizzes';
 import type {QuizAttempt} from '../types';
@@ -15,6 +15,7 @@ interface QuizzesViewProps {
     eczGrade: string;
   }) => Promise<void>;
   onBack?: () => void;
+  onSignOut?: () => void;
   standalone?: boolean;
 }
 
@@ -25,6 +26,7 @@ export function QuizzesView({
   isAuthenticated,
   onSaveAttempt,
   onBack,
+  onSignOut,
   standalone = false,
 }: QuizzesViewProps) {
   const [subjectFilter, setSubjectFilter] = useState('All');
@@ -356,15 +358,28 @@ export function QuizzesView({
   if (standalone) {
     return (
       <div className="min-h-screen bg-[#F9F9F7] text-[#13201B]">
-        <header className="h-16 bg-white border-b border-[#E2E5DE] px-6 flex items-center justify-between gap-4 no-print">
+        <header className="sticky top-0 z-30 h-16 bg-white border-b border-[#E2E5DE] px-4 sm:px-6 flex items-center justify-between gap-3 no-print">
           <button
             type="button"
             onClick={onBack}
-            className="font-serif text-xl font-semibold tracking-tight text-[#13201B] cursor-pointer"
+            className="font-serif text-lg sm:text-xl font-semibold tracking-tight text-[#13201B] cursor-pointer whitespace-nowrap"
           >
             KingsBridge
           </button>
-          <span className="text-xs text-[#52605A]">Monze, Zambia · ECZ Practice Center</span>
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="hidden sm:inline text-xs text-[#52605A]">Monze, Zambia · ECZ Practice Center</span>
+            {isAuthenticated && onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                aria-label="Log out"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#B42318] sm:text-[#B42318] sm:bg-[#FEF3F2] border border-[#B42318]/30 rounded-md hover:bg-[#912018] sm:hover:bg-[#FEE4E2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span>Log Out</span>
+              </button>
+            )}
+          </div>
         </header>
         <main className="max-w-5xl mx-auto px-6 py-10">{content}</main>
       </div>

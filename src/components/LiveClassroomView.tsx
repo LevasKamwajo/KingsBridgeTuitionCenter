@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Hand,
   Highlighter,
+  LogOut,
   MessageSquare,
   Minus,
   PenTool,
@@ -48,8 +49,10 @@ interface LiveClassroomViewProps {
   userName: string;
   userRole: string;
   onBack: () => void;
+  onSignOut?: () => void;
   onLogAttendance?: () => Promise<void>;
   isAuthenticated: boolean;
+  initialStageMode?: 'whiteboard' | 'video';
 }
 
 const COLORS = ['#13201B', '#0F4C3A', '#1D4ED8', '#B42318', '#9C7125', '#FFFFFF'];
@@ -61,10 +64,12 @@ export function LiveClassroomView({
   userName,
   userRole,
   onBack,
+  onSignOut,
   onLogAttendance,
   isAuthenticated,
+  initialStageMode = 'whiteboard',
 }: LiveClassroomViewProps) {
-  const [stageMode, setStageMode] = useState<'whiteboard' | 'video'>('whiteboard');
+  const [stageMode, setStageMode] = useState<'whiteboard' | 'video'>(initialStageMode);
   const [sideTab, setSideTab] = useState<'chat' | 'people' | 'resources'>('chat');
 
   const [tool, setTool] = useState<DrawTool>('pen');
@@ -459,7 +464,7 @@ export function LiveClassroomView({
               {session.courseTitle}
             </h1>
             <p className="text-[11px] text-[#52605A] truncate">
-              {session.tutorName} · {session.dateLabel} ·{' '}
+              {session.subject} · {session.tutorName} · {session.dateLabel} ·{' '}
               {!isAuthenticated
                 ? 'Local Preview'
                 : syncError
@@ -517,6 +522,17 @@ export function LiveClassroomView({
             >
               {attendanceSaved ? <Check className="w-3.5 h-3.5" /> : null}
               {attendanceSaved ? 'Attendance Logged' : attendanceBusy ? 'Saving...' : 'Mark Present'}
+            </button>
+          )}
+          {isAuthenticated && onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              aria-label="Log out"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#B42318] border border-[#B42318]/25 bg-[#FEF3F2] rounded-md hover:bg-[#FEE4E2] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Log Out</span>
             </button>
           )}
         </div>
@@ -693,7 +709,7 @@ export function LiveClassroomView({
               {session.meetingProvider === 'Jitsi Built-In' ? (
                 <div className="flex-1 flex flex-col">
                   <div className="px-4 py-2.5 bg-[#0D1713] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-white/80">
-                    <span>Embedded Jitsi Room · Room ID: <span className="font-mono">{roomId}</span></span>
+                    <span>{session.subject} · Embedded Jitsi Room · Room ID: <span className="font-mono">{roomId}</span></span>
                     <a
                       href={activeVideoUrl}
                       target="_blank"

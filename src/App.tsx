@@ -68,6 +68,7 @@ export default function App() {
   const [myAssignedSubjects, setMyAssignedSubjects] = useState<string[]>([]);
   const [myPermissions, setMyPermissions] = useState<string[]>([]);
   const [activeSession, setActiveSession] = useState<ClassSession>(PREVIEW_SESSION);
+  const [classroomStageMode, setClassroomStageMode] = useState<'whiteboard' | 'video'>('whiteboard');
 
   useEffect(() => {
     void testConnection();
@@ -187,7 +188,7 @@ export default function App() {
     setView('public');
   };
 
-  const handleOpenClassroom = (sess: ClassSession) => {
+  const handleOpenClassroom = (sess: ClassSession, stageMode: 'whiteboard' | 'video' = 'whiteboard') => {
     if (profile && !isStaff && !canLearnerAttendSession(sess, students, isStaff)) {
       setAuthError(
         `Access locked: You have not paid for ${sess.subject} (${sess.courseTitle}). Go to Fees & MoMo to pay K100/month and unlock this subject.`,
@@ -197,6 +198,7 @@ export default function App() {
     }
     setAuthError('');
     setActiveSession(sess);
+    setClassroomStageMode(stageMode);
     setView('classroom');
   };
 
@@ -234,8 +236,10 @@ export default function App() {
           userName={profile?.displayName || 'Guest Learner'}
           userRole={profile ? (profile.position || (isAdmin ? 'Director / Admin' : isStaff ? 'Tutor' : 'Student / Parent')) : 'Visitor'}
           onBack={() => setView(profile ? 'portal' : 'public')}
+          onSignOut={profile ? handleSignOut : undefined}
           isAuthenticated={Boolean(profile)}
           onLogAttendance={profile ? handleClassroomAttendance : undefined}
+          initialStageMode={classroomStageMode}
         />
       ) : view === 'quizzes' ? (
         <QuizzesView
@@ -243,6 +247,7 @@ export default function App() {
           attempts={quizAttempts}
           isAuthenticated={Boolean(profile)}
           onBack={() => setView(profile ? 'portal' : 'public')}
+          onSignOut={profile ? handleSignOut : undefined}
           onSaveAttempt={
             profile
               ? async (data) => {

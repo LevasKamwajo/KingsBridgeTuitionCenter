@@ -42,6 +42,7 @@ import {
   getStudentPaidSubjects,
   isTutorAssignedToSession,
   parseSubjectsCsv,
+  sanitizeId,
 } from '../lib/catalog';
 import {ADMIN_EMAIL, createLearnerAuthAccount} from '../lib/firebase';
 import {
@@ -173,7 +174,7 @@ interface PortalViewProps {
   myAssignedSubjects: string[];
   myPermissions: string[];
   onRefresh: () => Promise<void>;
-  onOpenClassroom: (session: ClassSession) => void;
+  onOpenClassroom: (session: ClassSession, stageMode?: 'whiteboard' | 'video') => void;
   onViewPublicSite: () => void;
   onSignOut: () => void;
 }
@@ -259,6 +260,13 @@ export function PortalView({
   const [sessMode, setSessMode] = useState<ClassFormat>('Online Live');
   const [sessProvider, setSessProvider] = useState<MeetingProvider>('Jitsi Built-In');
   const [sessUrl, setSessUrl] = useState('');
+
+  // Instant Live Video subject launcher
+  const allowedLiveSubjects =
+    !isAdmin && myAssignedSubjects.length > 0 ? myAssignedSubjects : [...AVAILABLE_SUBJECTS];
+  const [liveSubject, setLiveSubject] = useState<string>(allowedLiveSubjects[0] || 'Mathematics');
+  const [liveTopic, setLiveTopic] = useState('');
+  const [livePublishSession, setLivePublishSession] = useState(true);
 
   const [showGradeForm, setShowGradeForm] = useState(false);
   const [gradeStudentId, setGradeStudentId] = useState('');
@@ -802,6 +810,85 @@ export function PortalView({
     }
   };
 
+  const handleStartLiveVideo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const chosenSubject = (
+      allowedLiveSubjects.includes(liveSubject) ? liveSubject : allowedLiveSubjects[0] || 'Mathematics'
+    ).trim();
+    const title = liveTopic.trim() || `${chosenSubject} Live Class`;
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    const endDate = new Date(Date.now() + 90 * 60000);
+    const endTime = endDate.toTimeString().slice(0, 5);
+    const roomSlug = sanitizeId(`kb-monze-${chosenSubject}-${Date.now().toString(36).slice(-4)}`);
+
+    if (livePublishSession) {
+      setActionBusy(true);
+      try {
+        const created = await createClassSession({
+          courseId: courses.find((c) => c.subject.toLowerCase() === chosenSubject.toLowerCase())?.id || 'live-instant',
+          courseTitle: title,
+          subject: chosenSubject,
+          tutorName: profile.displayName || CENTER_CONTACT.founderFullName,
+          dateLabel: 'Live Now',
+          startTime: nowTime,
+          endTime,
+          mode: 'Online Live',
+          meetingProvider: 'Jitsi Built-In',
+          meetingUrl: '',
+          status: 'Live',
+          roomId: roomSlug,
+        });
+        setLiveTopic('');
+        await onRefresh();
+        onOpenClassroom(created, 'video');
+      } catch {
+        notify('Could not publish live session. Opening instant room locally.');
+        onOpenClassroom(
+          {
+            id: `instant-${Date.now()}`,
+            courseId: 'live-instant',
+            courseTitle: title,
+            subject: chosenSubject,
+            tutorName: profile.displayName || CENTER_CONTACT.founderFullName,
+            dateLabel: 'Live Now',
+            startTime: nowTime,
+            endTime,
+            mode: 'Online Live',
+            roomId: roomSlug,
+            meetingProvider: 'Jitsi Built-In',
+            meetingUrl: '',
+            status: 'Live',
+            visibility: 'enrolled',
+          },
+          'video',
+        );
+      } finally {
+        setActionBusy(false);
+      }
+      return;
+    }
+
+    onOpenClassroom(
+      {
+        id: `instant-${Date.now()}`,
+        courseId: 'live-instant',
+        courseTitle: title,
+        subject: chosenSubject,
+        tutorName: profile.displayName || CENTER_CONTACT.founderFullName,
+        dateLabel: 'Instant Room',
+        startTime: nowTime,
+        endTime,
+        mode: 'Online Live',
+        roomId: roomSlug,
+        meetingProvider: 'Jitsi Built-In',
+        meetingUrl: '',
+        status: 'Live',
+        visibility: 'enrolled',
+      },
+      'video',
+    );
+  };
+
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sessTitle.trim()) return;
@@ -1171,7 +1258,7 @@ export function PortalView({
   const roleLabel = profile.position || (isAdmin ? 'Director / Admin' : isStaff ? 'Tutor' : 'Parent / Student');
 
   return (
-    <div className="min-h-screen bg-[#F9F9F7] flex">
+    <div className="min-h-screen bg-[#F9F9F7] flex overflow-x-clip">
       {/* Sidebar */}
       <aside className="hidden md:flex w-64 flex-col bg-white border-r border-[#E2E5DE] shrink-0 no-print">
         <div className="h-16 px-6 flex items-center border-b border-[#E2E5DE]">
@@ -1249,18 +1336,18 @@ export function PortalView({
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 no-print">
-        <header className="h-16 bg-white border-b border-[#E2E5DE] px-6 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 h-14 sm:h-16 bg-white border-b border-[#E2E5DE] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <span className="text-sm text-[#52605A] hidden sm:inline">KingsBridge Monze /</span>
-            <h1 className="font-serif text-lg font-semibold text-[#13201B] truncate">{currentTabLabel}</h1>
+            <h1 className="font-serif text-base sm:text-lg font-semibold text-[#13201B] truncate">{currentTabLabel}</h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               disabled={!firstJoinableSession}
               onClick={() => firstJoinableSession && onOpenClassroom(firstJoinableSession)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 !firstJoinableSession
                   ? 'bg-[#E2E5DE] text-[#52605A] cursor-not-allowed'
                   : 'bg-[#0F4C3A] text-white hover:bg-[#0B3A2C] cursor-pointer'
@@ -1283,7 +1370,7 @@ export function PortalView({
               onClick={onViewPublicSite}
               title="Public Website"
               aria-label="Open public website"
-              className="md:hidden inline-flex items-center justify-center p-2 text-[#52605A] border border-[#E2E5DE] rounded-md hover:bg-[#F1F2EE] cursor-pointer"
+              className="md:hidden inline-flex items-center justify-center p-1.5 sm:p-2 text-[#52605A] border border-[#E2E5DE] rounded-md hover:bg-[#F1F2EE] cursor-pointer shrink-0"
             >
               <Globe className="w-4 h-4" />
             </button>
@@ -1291,9 +1378,9 @@ export function PortalView({
               type="button"
               onClick={onSignOut}
               aria-label="Log out"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#B42318] border border-[#B42318]/25 bg-[#FEF3F2] rounded-md hover:bg-[#FEE4E2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white bg-[#B42318] sm:text-[#B42318] sm:bg-[#FEF3F2] border border-[#B42318]/30 rounded-md hover:bg-[#912018] sm:hover:bg-[#FEE4E2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span>Log Out</span>
             </button>
           </div>
@@ -1315,7 +1402,7 @@ export function PortalView({
           ))}
         </div>
 
-        <main className="flex-1 p-6 max-w-6xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto space-y-6">
           {toast && (
             <div className="bg-[#E8F0ED] border border-[#0F4C3A]/20 text-[#0F4C3A] text-sm font-medium px-4 py-2.5 rounded-md">
               {toast}
@@ -1795,23 +1882,81 @@ export function PortalView({
           {/* LIVE CLASSROOM TAB */}
           {activeTab === 'classroom' && (
             <div className="space-y-6">
-              <div className="bg-white border border-[#E2E5DE] rounded-lg p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="bg-white border border-[#E2E5DE] rounded-lg p-6 space-y-5">
                 <div className="space-y-1">
                   <h2 className="font-serif text-xl font-semibold text-[#13201B]">Online Classroom Rooms</h2>
                   <p className="text-sm text-[#52605A]">
                     {isStaff
-                      ? 'Select a scheduled class to launch the shared whiteboard, real-time class chat, embedded Jitsi video, and ECZ handouts.'
+                      ? 'Choose a subject below to start a live video class right now, or launch any scheduled session below.'
                       : 'You can enter live classrooms for the subjects you have paid for (K100/subject/month). Other subjects stay locked until payment is verified.'}
                   </p>
                 </div>
+
                 {isStaff && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenClassroom(PREVIEW_SESSION)}
-                    className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] whitespace-nowrap shrink-0 cursor-pointer"
+                  <form
+                    onSubmit={handleStartLiveVideo}
+                    className="bg-[#F9F9F7] border border-[#E2E5DE] rounded-lg p-4 space-y-3"
                   >
-                    Open Instant Room
-                  </button>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#13201B] flex items-center gap-1.5">
+                        <Video className="w-3.5 h-3.5 text-[#0F4C3A]" />
+                        Start Instant Live Video Class
+                      </p>
+                      {!isAdmin && myAssignedSubjects.length > 0 && (
+                        <span className="text-[11px] text-[#52605A]">Showing your assigned subjects</span>
+                      )}
+                    </div>
+                    <div className="grid sm:grid-cols-12 gap-3 items-end">
+                      <div className="sm:col-span-4 space-y-1">
+                        <label htmlFor="live-subject-select" className="text-[11px] font-semibold text-[#52605A]">
+                          Select Subject *
+                        </label>
+                        <select
+                          id="live-subject-select"
+                          value={allowedLiveSubjects.includes(liveSubject) ? liveSubject : allowedLiveSubjects[0]}
+                          onChange={(e) => setLiveSubject(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white"
+                        >
+                          {allowedLiveSubjects.map((subj) => (
+                            <option key={subj} value={subj}>
+                              {subj}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="sm:col-span-5 space-y-1">
+                        <label htmlFor="live-topic-input" className="text-[11px] font-semibold text-[#52605A]">
+                          Lesson Topic (optional)
+                        </label>
+                        <input
+                          id="live-topic-input"
+                          value={liveTopic}
+                          onChange={(e) => setLiveTopic(e.target.value)}
+                          placeholder={`e.g. ${allowedLiveSubjects.includes(liveSubject) ? liveSubject : allowedLiveSubjects[0]} Revision`}
+                          className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <button
+                          type="submit"
+                          disabled={actionBusy}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          {actionBusy ? 'Starting...' : 'Start Live Video'}
+                        </button>
+                      </div>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs text-[#52605A] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={livePublishSession}
+                        onChange={(e) => setLivePublishSession(e.target.checked)}
+                        className="accent-[#0F4C3A]"
+                      />
+                      Also list this class as Live so learners who paid for this subject can join
+                    </label>
+                  </form>
                 )}
               </div>
 
@@ -1854,16 +1999,26 @@ export function PortalView({
                           {sess.tutorName} · {sess.dateLabel} ({sess.startTime}–{sess.endTime} CAT)
                         </p>
                       </div>
-                      <div className="flex items-center justify-between pt-3 border-t border-[#E2E5DE]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2E5DE]">
                         <span className="font-mono text-xs text-[#52605A]">Room: {sess.roomId}</span>
                         {isStaff || allowed ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenClassroom(sess)}
-                            className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] cursor-pointer"
-                          >
-                            Launch Classroom
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenClassroom(sess, 'video')}
+                              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold border border-[#0F4C3A] text-[#0F4C3A] rounded-md hover:bg-[#E8F0ED] cursor-pointer"
+                            >
+                              <Video className="w-3.5 h-3.5" />
+                              Live Video
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenClassroom(sess, 'whiteboard')}
+                              className="px-3.5 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] cursor-pointer"
+                            >
+                              Whiteboard
+                            </button>
+                          </div>
                         ) : (
                           <button
                             type="button"
@@ -4270,6 +4425,24 @@ export function PortalView({
             </div>
           )}
         </main>
+
+        {/* Mobile Account Footer */}
+        <div className="md:hidden border-t border-[#E2E5DE] bg-white px-4 py-3 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-[#13201B] truncate">{profile.displayName}</p>
+            <p className="text-[11px] text-[#52605A] truncate">
+              {roleLabel} · {profile.email}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#B42318] border border-[#B42318]/30 bg-[#FEF3F2] rounded-md hover:bg-[#FEE4E2] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Log Out</span>
+          </button>
+        </div>
       </div>
 
       {reportStudent && (
