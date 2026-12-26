@@ -66,6 +66,7 @@ export default function App() {
   const [adminInvites, setAdminInvites] = useState<AdminInvite[]>([]);
   const [publicTutors, setPublicTutors] = useState<PublicTutor[]>([]);
   const [myAssignedSubjects, setMyAssignedSubjects] = useState<string[]>([]);
+  const [myPermissions, setMyPermissions] = useState<string[]>([]);
   const [activeSession, setActiveSession] = useState<ClassSession>(PREVIEW_SESSION);
 
   useEffect(() => {
@@ -110,6 +111,7 @@ export default function App() {
       setTutorInvites(data.tutorInvites);
       setAdminInvites(data.adminInvites);
       setMyAssignedSubjects(data.myAssignedSubjects || []);
+      setMyPermissions(data.myPermissions || []);
       if (adminFlag) {
         setPublicTutors(data.publicTutors);
       } else {
@@ -152,6 +154,7 @@ export default function App() {
         setTutorInvites([]);
         setAdminInvites([]);
         setMyAssignedSubjects([]);
+        setMyPermissions([]);
       }
       setAuthReady(true);
     });
@@ -272,6 +275,7 @@ export default function App() {
           adminInvites={adminInvites}
           publicTutors={publicTutors}
           myAssignedSubjects={myAssignedSubjects}
+          myPermissions={myPermissions}
           onRefresh={() => loadPortal(profile)}
           onOpenClassroom={handleOpenClassroom}
           onViewPublicSite={() => setView('public')}

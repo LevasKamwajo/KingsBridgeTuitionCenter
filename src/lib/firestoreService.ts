@@ -13,7 +13,14 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {auth, db, handleFirestoreError, OperationType, ADMIN_EMAIL} from './firebase';
-import {PUBLIC_COURSES_FALLBACK, formatSubjectsCsv, parseSubjectsCsv, sanitizeId} from './catalog';
+import {
+  ADMIN_POSITION_PRESETS,
+  PUBLIC_COURSES_FALLBACK,
+  TUTOR_POSITION_PRESETS,
+  formatSubjectsCsv,
+  parseSubjectsCsv,
+  sanitizeId,
+} from './catalog';
 import type {
   AdminInvite,
   Assessment,
@@ -335,6 +342,8 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
     let adminInvites: AdminInvite[] = [];
     let publicTutors: PublicTutor[] = [];
     let myAssignedSubjects: string[] = [];
+    let myPermissions: string[] = [];
+    const isOwnerEmail = Boolean(email && email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase());
     if (isAdmin) {
       const [inquiriesSnap, tutorsSnap, adminsSnap, pubTutorsSnap] = await Promise.all([
         getDocs(query(collection(db, 'inquiries'), limit(60))),
@@ -346,15 +355,35 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
       tutorInvites = tutorsSnap.docs.map((d) => mapTutorInviteDoc(d.id, d.data() as Record<string, unknown>));
       adminInvites = adminsSnap.docs.map((d) => mapAdminInviteDoc(d.id, d.data() as Record<string, unknown>));
       publicTutors = pubTutorsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<PublicTutor, 'id'>)}));
+      if (isOwnerEmail) {
+        myPermissions = [...ADMIN_POSITION_PRESETS[0].defaultPermissions];
+      } else if (email) {
+        const myAdminInv = adminInvites.find(
+          (a) => a.email.toLowerCase() === email.trim().toLowerCase() || (a.linkedUid && a.linkedUid === uid),
+        );
+        myPermissions =
+          myAdminInv?.permissions && myAdminInv.permissions.length > 0
+            ? [...myAdminInv.permissions]
+            : [...ADMIN_POSITION_PRESETS[0].defaultPermissions];
+      } else {
+        myPermissions = [...ADMIN_POSITION_PRESETS[0].defaultPermissions];
+      }
     } else if (isStaff && email) {
       try {
         const myInvSnap = await getDoc(doc(db, 'tutorInvites', emailInviteKey(email)));
         if (myInvSnap.exists()) {
           const invite = mapTutorInviteDoc(myInvSnap.id, myInvSnap.data() as Record<string, unknown>);
           myAssignedSubjects = invite.assignedSubjects || [];
+          myPermissions =
+            invite.permissions && invite.permissions.length > 0
+              ? [...invite.permissions]
+              : [...TUTOR_POSITION_PRESETS[0].defaultPermissions];
+        } else {
+          myPermissions = [...TUTOR_POSITION_PRESETS[0].defaultPermissions];
         }
       } catch {
         myAssignedSubjects = [];
+        myPermissions = [...TUTOR_POSITION_PRESETS[0].defaultPermissions];
       }
     }
 
@@ -373,6 +402,7 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
       adminInvites,
       publicTutors,
       myAssignedSubjects,
+      myPermissions,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'portal');

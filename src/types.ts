@@ -215,5 +215,6 @@ export type PortalTab =
   | 'grades'
   | 'fees'
   | 'resources'
+  | 'oversight'
   | 'inquiries'
   | 'tutors';

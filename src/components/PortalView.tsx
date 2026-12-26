@@ -100,6 +100,7 @@ import type {
   ResourceItem,
   ResourceKind,
   SessionStatus,
+  StaffPermissionId,
   Student,
   SubjectCategory,
   TutorInvite,
@@ -170,6 +171,7 @@ interface PortalViewProps {
   adminInvites: AdminInvite[];
   publicTutors: PublicTutor[];
   myAssignedSubjects: string[];
+  myPermissions: string[];
   onRefresh: () => Promise<void>;
   onOpenClassroom: (session: ClassSession) => void;
   onViewPublicSite: () => void;
@@ -195,6 +197,7 @@ export function PortalView({
   adminInvites,
   publicTutors,
   myAssignedSubjects,
+  myPermissions,
   onRefresh,
   onOpenClassroom,
   onViewPublicSite,
@@ -352,27 +355,66 @@ export function PortalView({
     window.setTimeout(() => setToast(''), 3400);
   };
 
-  const navItems: Array<{id: PortalTab; label: string; Icon: React.ElementType; adminOnly?: boolean}> = [
-    {id: 'overview', label: 'Overview', Icon: LayoutDashboard},
-    {id: 'classroom', label: 'Live Classroom', Icon: Video},
-    {id: 'quizzes', label: 'ECZ Quizzes', Icon: ClipboardCheck},
-    {id: 'students', label: isStaff ? 'Students' : 'My Learners', Icon: Users},
-    {id: 'schedule', label: 'Courses & Schedule', Icon: Calendar},
-    {id: 'attendance', label: 'Attendance', Icon: CheckSquare},
-    {id: 'grades', label: 'Progress & Grades', Icon: GraduationCap},
-    {id: 'fees', label: 'Fees & MoMo', Icon: CreditCard},
-    {id: 'resources', label: 'Resources', Icon: FileText},
-    {id: 'inquiries', label: 'Trial Inquiries', Icon: Inbox, adminOnly: true},
-    {id: 'tutors', label: 'Directors & Tutors', Icon: UserPlus, adminOnly: true},
+  const isOwner = profile.email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+  const hasPerm = (perm: StaffPermissionId): boolean => {
+    if (isOwner) return true;
+    if (isAdmin && myPermissions.length === 0) return true;
+    return myPermissions.includes(perm);
+  };
+
+  const navItems: Array<{id: PortalTab; label: string; Icon: React.ElementType; visible: boolean}> = [
+    {id: 'overview', label: 'Overview', Icon: LayoutDashboard, visible: true},
+    {id: 'classroom', label: 'Live Classroom', Icon: Video, visible: true},
+    {id: 'quizzes', label: 'ECZ Quizzes', Icon: ClipboardCheck, visible: true},
+    {
+      id: 'students',
+      label: isStaff ? 'Students' : 'My Learners',
+      Icon: Users,
+      visible:
+        !isStaff ||
+        !isAdmin ||
+        hasPerm('manage_students') ||
+        hasPerm('oversight_tutors') ||
+        hasPerm('manage_grades') ||
+        hasPerm('manage_billing'),
+    },
+    {id: 'schedule', label: 'Courses & Schedule', Icon: Calendar, visible: true},
+    {id: 'attendance', label: 'Attendance', Icon: CheckSquare, visible: true},
+    {id: 'grades', label: 'Progress & Grades', Icon: GraduationCap, visible: true},
+    {
+      id: 'fees',
+      label: 'Fees & MoMo',
+      Icon: CreditCard,
+      visible: !isStaff || hasPerm('manage_billing'),
+    },
+    {id: 'resources', label: 'Resources', Icon: FileText, visible: true},
+    {
+      id: 'oversight',
+      label: 'Tutor Oversight',
+      Icon: BookOpen,
+      visible: isStaff && hasPerm('oversight_tutors'),
+    },
+    {
+      id: 'inquiries',
+      label: 'Trial Inquiries',
+      Icon: Inbox,
+      visible: isAdmin && hasPerm('manage_inquiries'),
+    },
+    {
+      id: 'tutors',
+      label: 'Directors & Tutors',
+      Icon: UserPlus,
+      visible: isAdmin && hasPerm('manage_staff'),
+    },
   ];
 
-  const visibleNav = navItems.filter((item) => !item.adminOnly || isAdmin);
+  const visibleNav = navItems.filter((item) => item.visible);
 
   const isLearnerDisabled =
     !isStaff && students.length > 0 && students.every((s) => s.status === 'Disabled');
 
   const billingReminders = useMemo(() => {
-    if (!isAdmin) return [];
+    if (!isAdmin || !hasPerm('manage_billing')) return [];
     const rank = (state: string) => {
       if (state === 'expired') return 0;
       if (state === 'disabled') return 1;
@@ -389,7 +431,49 @@ export function PortalView({
           student.feeStatus === 'Overdue',
       )
       .sort((a, b) => rank(a.info.state) - rank(b.info.state));
-  }, [isAdmin, students]);
+  }, [isAdmin, isOwner, myPermissions, students]);
+
+  const oversightGroups = useMemo(() => {
+    if (!isStaff || !hasPerm('oversight_tutors')) return [];
+    if (tutorInvites.length > 0) {
+      return tutorInvites.map((t) => {
+        const nameKey = t.fullName.trim().toLowerCase();
+        const uidKey = (t.linkedUid || '').trim();
+        return {
+          id: t.id,
+          name: t.fullName,
+          position: t.position || 'Subject Tutor',
+          email: t.email,
+          subjects: t.assignedSubjects || parseSubjectsCsv(t.subjectArea),
+          sessions: sessions.filter(
+            (s) => (uidKey && s.createdByUid === uidKey) || s.tutorName.trim().toLowerCase() === nameKey,
+          ),
+          resources: resources.filter(
+            (r) => (uidKey && r.authorUid === uidKey) || r.authorName.trim().toLowerCase() === nameKey,
+          ),
+          assessments: assessments.filter((a) => Boolean(uidKey && a.authorUid === uidKey)),
+          attendance: attendance.filter((att) => Boolean(uidKey && att.recordedByUid === uidKey)),
+        };
+      });
+    }
+    const nameSet = new Set<string>();
+    sessions.forEach((s) => s.tutorName.trim() && nameSet.add(s.tutorName.trim()));
+    resources.forEach((r) => r.authorName.trim() && nameSet.add(r.authorName.trim()));
+    return Array.from(nameSet).map((name) => {
+      const key = name.toLowerCase();
+      return {
+        id: `grp-${key.replace(/[^a-z0-9]/g, '_')}`,
+        name,
+        position: 'Tutor / Staff',
+        email: '',
+        subjects: [],
+        sessions: sessions.filter((s) => s.tutorName.trim().toLowerCase() === key),
+        resources: resources.filter((r) => r.authorName.trim().toLowerCase() === key),
+        assessments: [] as Assessment[],
+        attendance: [] as AttendanceRecord[],
+      };
+    });
+  }, [isStaff, isAdmin, isOwner, myPermissions, tutorInvites, sessions, resources, assessments, attendance]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1289,6 +1373,39 @@ export function PortalView({
                 </div>
               </div>
 
+              {isStaff && (
+                <div className="bg-white border border-[#E2E5DE] rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-[#52605A]">Your Position:</span>
+                    <span className="px-2.5 py-0.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded">
+                      {roleLabel}
+                    </span>
+                    {myPermissions.slice(0, 4).map((permId) => (
+                      <span
+                        key={permId}
+                        className="px-2 py-0.5 text-[11px] font-medium bg-[#F9F9F7] border border-[#E2E5DE] text-[#52605A] rounded"
+                      >
+                        {getPermissionLabel(permId)}
+                      </span>
+                    ))}
+                    {myPermissions.length > 4 && (
+                      <span className="text-[11px] text-[#52605A]">
+                        +{myPermissions.length - 4} more
+                      </span>
+                    )}
+                  </div>
+                  {hasPerm('oversight_tutors') && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('oversight')}
+                      className="text-xs font-semibold text-[#0F4C3A] underline underline-offset-4 cursor-pointer whitespace-nowrap"
+                    >
+                      Open Tutor Oversight
+                    </button>
+                  )}
+                </div>
+              )}
+
               {!isAdmin && isStaff && (
                 <div className="bg-white border border-[#E2E5DE] rounded-lg px-5 py-4 flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-[#52605A] mr-1">Your Assigned Subjects:</span>
@@ -1334,7 +1451,7 @@ export function PortalView({
                 </div>
               )}
 
-              {isAdmin && students.length > 0 && (
+              {isAdmin && hasPerm('manage_billing') && students.length > 0 && (
                 <section className="bg-white border border-[#E2E5DE] rounded-lg p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -2938,8 +3055,136 @@ export function PortalView({
             </div>
           )}
 
-          {/* INQUIRIES TAB (Admin) */}
-          {activeTab === 'inquiries' && isAdmin && (
+          {/* TUTOR OVERSIGHT TAB (Directors, Coordinators, HoDs & Senior Tutors with oversight_tutors) */}
+          {activeTab === 'oversight' && isStaff && hasPerm('oversight_tutors') && (
+            <div className="space-y-6">
+              <div className="bg-white border border-[#E2E5DE] rounded-lg p-6 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h2 className="font-serif text-lg font-semibold text-[#13201B]">
+                    Tutor Work Oversight
+                  </h2>
+                  <p className="text-sm text-[#52605A]">
+                    Monitor classes, attendance logs, assessments, and published resources across all tutors. Available to your position ({roleLabel}).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-[#0F4C3A]">
+                  <span>{sessions.length} classes</span>
+                  <span>·</span>
+                  <span>{attendance.length} attendance</span>
+                  <span>·</span>
+                  <span>{assessments.length} grades</span>
+                  <span>·</span>
+                  <span>{resources.length} resources</span>
+                </div>
+              </div>
+
+              {oversightGroups.length === 0 ? (
+                <div className="bg-white border border-[#E2E5DE] rounded-lg p-6 text-sm text-[#52605A]">
+                  No tutor classes or resources have been logged yet.
+                </div>
+              ) : (
+                <div className="bg-white border border-[#E2E5DE] rounded-lg divide-y divide-[#E2E5DE]">
+                  {oversightGroups.map((grp) => {
+                    const expanded = oversightTutorId === grp.id;
+                    return (
+                      <div key={grp.id} className="p-5 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-semibold text-[#13201B]">{grp.name}</p>
+                              <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#E8F0ED] text-[#0F4C3A] rounded">
+                                {grp.position}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#52605A] font-mono tabular-nums">
+                              {grp.sessions.length} classes · {grp.attendance.length} attendance · {grp.assessments.length} grades · {grp.resources.length} resources
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setOversightTutorId(expanded ? null : grp.id)}
+                            className="px-3 py-1.5 text-xs font-semibold border border-[#0F4C3A] text-[#0F4C3A] rounded hover:bg-[#E8F0ED] cursor-pointer"
+                          >
+                            {expanded ? 'Hide Details' : 'Inspect Work'}
+                          </button>
+                        </div>
+
+                        {expanded && (
+                          <div className="grid md:grid-cols-3 gap-3 bg-[#F9F9F7] border border-[#E2E5DE] rounded-md p-3 text-xs">
+                            <div className="space-y-2">
+                              <p className="font-semibold text-[#13201B]">Classes ({grp.sessions.length})</p>
+                              {grp.sessions.length === 0 ? (
+                                <p className="text-[#52605A]">No classes scheduled yet.</p>
+                              ) : (
+                                grp.sessions.map((s) => (
+                                  <div key={s.id} className="bg-white border border-[#E2E5DE] rounded p-2 space-y-1">
+                                    <p className="font-medium text-[#13201B]">{s.courseTitle}</p>
+                                    <p className="text-[#52605A]">{s.dateLabel} · {s.startTime}–{s.endTime} · {s.status}</p>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenClassroom(s)}
+                                      className="text-[#0F4C3A] font-semibold underline cursor-pointer"
+                                    >
+                                      Join / Monitor Room
+                                    </button>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                            <div className="space-y-2">
+                              <p className="font-semibold text-[#13201B]">Grades Entered ({grp.assessments.length})</p>
+                              {grp.assessments.length === 0 ? (
+                                <p className="text-[#52605A]">No tutor-linked assessments recorded yet.</p>
+                              ) : (
+                                grp.assessments.map((a) => (
+                                  <div key={a.id} className="bg-white border border-[#E2E5DE] rounded p-2">
+                                    <p className="font-medium text-[#13201B]">{a.studentName}: {a.score}/{a.maxScore}</p>
+                                    <p className="text-[#52605A]">{a.title} · {a.gradeLabel}</p>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                            <div className="space-y-2">
+                              <p className="font-semibold text-[#13201B]">Resources ({grp.resources.length})</p>
+                              {grp.resources.length === 0 ? (
+                                <p className="text-[#52605A]">No resources published yet.</p>
+                              ) : (
+                                grp.resources.map((r) => (
+                                  <div key={r.id} className="bg-white border border-[#E2E5DE] rounded p-2 flex items-start justify-between gap-2">
+                                    <div>
+                                      <p className="font-medium text-[#13201B]">{r.title}</p>
+                                      <p className="text-[#52605A]">{r.kind} · {r.courseTitle}</p>
+                                    </div>
+                                    {isAdmin && (
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          await deleteResource(r.id);
+                                          await onRefresh();
+                                          notify('Resource removed.');
+                                        }}
+                                        className="text-[#52605A] hover:text-[#B42318] p-0.5 cursor-pointer"
+                                        aria-label={`Delete ${r.title}`}
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* INQUIRIES TAB (Admin with manage_inquiries) */}
+          {activeTab === 'inquiries' && isAdmin && hasPerm('manage_inquiries') && (
             <div className="bg-white border border-[#E2E5DE] rounded-lg divide-y divide-[#E2E5DE]">
               {inquiries.length === 0 ? (
                 <p className="p-6 text-sm text-[#52605A]">No trial-class inquiries submitted yet.</p>
@@ -2993,8 +3238,8 @@ export function PortalView({
             </div>
           )}
 
-          {/* DIRECTORS, POSITIONS & TUTORS TAB (Admin) */}
-          {activeTab === 'tutors' && isAdmin && (
+          {/* DIRECTORS, POSITIONS & TUTORS TAB (Admin with manage_staff) */}
+          {activeTab === 'tutors' && isAdmin && hasPerm('manage_staff') && (
             <div className="space-y-6">
               {/* Quick Positions & Roles Guide */}
               <div className="bg-white border border-[#E2E5DE] rounded-lg p-6 space-y-4">
