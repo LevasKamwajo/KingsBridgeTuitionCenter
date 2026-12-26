@@ -290,6 +290,7 @@ export default function App() {
           onOpenDemoClassroom={() => handleOpenClassroom(sessions[0] || PREVIEW_SESSION)}
           onOpenQuizzes={() => setView('quizzes')}
           onSignIn={handleOpenSignIn}
+          onSignOut={handleSignOut}
         />
       )}
       {showSignInModal && (

@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {ArrowRight, CheckCircle2, Menu, X} from 'lucide-react';
+import {ArrowRight, CheckCircle2, LogOut, Menu, X} from 'lucide-react';
 import {ASSETS, CENTER_CONTACT, LEARNER_LEVELS, TUTOR_PROFILES, buildWhatsAppUrl, formatCurrency} from '../lib/catalog';
 import {submitPublicInquiry} from '../lib/firestoreService';
 import {PWAInstallButton} from './PWAInstallButton';
@@ -13,6 +13,7 @@ interface PublicViewProps {
   onOpenDemoClassroom: () => void;
   onOpenQuizzes: () => void;
   onSignIn: () => void;
+  onSignOut?: () => void;
 }
 
 const SUBJECT_FILTERS: Array<'All' | SubjectCategory> = ['All', 'Mathematics', 'Sciences', 'English', 'Exam Prep'];
@@ -25,6 +26,7 @@ export function PublicView({
   onOpenDemoClassroom,
   onOpenQuizzes,
   onSignIn,
+  onSignOut,
 }: PublicViewProps) {
   const [filter, setFilter] = useState<'All' | SubjectCategory>('All');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -167,6 +169,16 @@ export function PublicView({
             >
               {isSignedIn ? 'Open Portal' : 'Sign In / Portal'}
             </button>
+            {isSignedIn && onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="hidden sm:inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-[#B42318] border border-[#B42318]/25 bg-[#FEF3F2] rounded-md hover:bg-[#FEE4E2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Log Out
+              </button>
+            )}
             <button
               type="button"
               aria-label="Toggle menu"
@@ -213,6 +225,19 @@ export function PublicView({
             >
               {isSignedIn ? 'Open Portal' : 'Sign In / Portal'}
             </button>
+            {isSignedIn && onSignOut && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onSignOut();
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-[#B42318] border border-[#B42318]/25 bg-[#FEF3F2] rounded-md cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                Log Out
+              </button>
+            )}
             <div className="pt-1 flex justify-center">
               <PWAInstallButton compact />
             </div>

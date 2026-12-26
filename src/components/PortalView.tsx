@@ -1255,23 +1255,48 @@ export function PortalView({
             <h1 className="font-serif text-lg font-semibold text-[#13201B] truncate">{currentTabLabel}</h1>
           </div>
 
-          <button
-            type="button"
-            disabled={!firstJoinableSession}
-            onClick={() => firstJoinableSession && onOpenClassroom(firstJoinableSession)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              !firstJoinableSession
-                ? 'bg-[#E2E5DE] text-[#52605A] cursor-not-allowed'
-                : 'bg-[#0F4C3A] text-white hover:bg-[#0B3A2C] cursor-pointer'
-            }`}
-          >
-            {firstJoinableSession ? <Video className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-            {isLearnerDisabled
-              ? 'Classroom Paused'
-              : !firstJoinableSession
-                ? 'No Paid Class'
-                : 'Enter Classroom'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!firstJoinableSession}
+              onClick={() => firstJoinableSession && onOpenClassroom(firstJoinableSession)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                !firstJoinableSession
+                  ? 'bg-[#E2E5DE] text-[#52605A] cursor-not-allowed'
+                  : 'bg-[#0F4C3A] text-white hover:bg-[#0B3A2C] cursor-pointer'
+              }`}
+            >
+              {firstJoinableSession ? <Video className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">
+                {isLearnerDisabled
+                  ? 'Classroom Paused'
+                  : !firstJoinableSession
+                    ? 'No Paid Class'
+                    : 'Enter Classroom'}
+              </span>
+              <span className="sm:hidden">
+                {isLearnerDisabled ? 'Paused' : !firstJoinableSession ? 'Locked' : 'Class'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onViewPublicSite}
+              title="Public Website"
+              aria-label="Open public website"
+              className="md:hidden inline-flex items-center justify-center p-2 text-[#52605A] border border-[#E2E5DE] rounded-md hover:bg-[#F1F2EE] cursor-pointer"
+            >
+              <Globe className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              aria-label="Log out"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#B42318] border border-[#B42318]/25 bg-[#FEF3F2] rounded-md hover:bg-[#FEE4E2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log Out</span>
+            </button>
+          </div>
         </header>
 
         {/* Mobile Tab Bar */}
