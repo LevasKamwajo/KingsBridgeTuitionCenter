@@ -266,21 +266,17 @@ export function PublicView({
             </div>
           </div>
 
-          {/* 4-Column Proof Strip */}
-          <div className="mt-12 grid grid-cols-2 lg:grid-cols-4 border-y border-[#E2E5DE] divide-y lg:divide-y-0 lg:divide-x divide-[#E2E5DE]">
-            <div className="py-6 lg:pr-8">
+          {/* 3-Column Proof Strip */}
+          <div className="mt-12 grid grid-cols-1 sm:grid-cols-3 border-y border-[#E2E5DE] divide-y sm:divide-y-0 sm:divide-x divide-[#E2E5DE]">
+            <div className="py-6 sm:pr-8">
               <p className="font-mono text-3xl font-semibold text-[#13201B] tabular-nums">ECZ</p>
               <p className="mt-1 text-sm text-[#52605A]">Grades 5–12, Forms 1–6, School Certificate &amp; GCE</p>
             </div>
-            <div className="py-6 lg:px-8">
-              <p className="font-mono text-3xl font-semibold text-[#13201B] tabular-nums">10 Max</p>
-              <p className="mt-1 text-sm text-[#52605A]">Learners per class for focused individual attention</p>
-            </div>
-            <div className="py-6 lg:px-8">
+            <div className="py-6 sm:px-8">
               <p className="font-mono text-3xl font-semibold text-[#13201B] tabular-nums">Hybrid</p>
               <p className="mt-1 text-sm text-[#52605A]">Attend in Monze or join live online from anywhere in Zambia</p>
             </div>
-            <div className="py-6 lg:pl-8">
+            <div className="py-6 sm:pl-8">
               <p className="font-mono text-3xl font-semibold text-[#13201B] tabular-nums">K100</p>
               <p className="mt-1 text-sm text-[#52605A]">Per subject, per month across all ECZ &amp; online classes</p>
             </div>
@@ -396,7 +392,7 @@ export function PublicView({
                   <ArrowRight className="w-4 h-4" />
                 </a>
                 <span className="font-mono">
-                  {CENTER_CONTACT.secondaryPhoneDisplay} · {CENTER_CONTACT.posterHours}
+                  {CENTER_CONTACT.phoneDisplay} · {CENTER_CONTACT.posterHours}
                 </span>
               </div>
             </div>
@@ -605,8 +601,7 @@ export function PublicView({
                 <p><span className="font-medium text-[#13201B]">Founder:</span> {CENTER_CONTACT.founderFullName}</p>
                 <p><span className="font-medium text-[#13201B]">Hours (CAT):</span> {CENTER_CONTACT.posterHours}</p>
                 <p><span className="font-medium text-[#13201B]">Admissions:</span> {CENTER_CONTACT.email}</p>
-                <p><span className="font-medium text-[#13201B]">Founder WhatsApp:</span> {CENTER_CONTACT.phoneDisplay}</p>
-                <p><span className="font-medium text-[#13201B]">Call / WhatsApp Line:</span> {CENTER_CONTACT.secondaryPhoneDisplay}</p>
+                <p><span className="font-medium text-[#13201B]">Call / WhatsApp:</span> {CENTER_CONTACT.phoneDisplay}</p>
                 <div className="pt-2">
                   <a
                     href={buildWhatsAppUrl('Hello KingsBridge Tuition Center Monze, I would like to inquire about enrolling a learner.')}

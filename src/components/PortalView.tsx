@@ -202,7 +202,7 @@ export function PortalView({
 
   // WhatsApp announcement draft
   const [announcementText, setAnnouncementText] = useState(
-    'Reminder from KingsBridge Tuition Center (Monze): Classes continue this week (in-center and online). Tuition is K100 per subject per month via MTN MoMo / Airtel Money (+260 978 404 348).',
+    'Reminder from KingsBridge Tuition Center (Monze): Classes continue this week (in-center and online). Tuition is K100 per subject per month via MTN MoMo / Airtel Money (+260 979 197 369).',
   );
 
   const notify = (msg: string) => {

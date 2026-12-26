@@ -12,9 +12,8 @@ export const ASSETS = {
 export const CENTER_CONTACT = {
   founderFullName: 'Mr. Lovewel Moonze',
   founderShortName: 'Mr. L. Moonze',
-  phoneDisplay: '+260 978 404 348',
-  whatsappDigits: '260978404348',
-  secondaryPhoneDisplay: '+260 979 197 369',
+  phoneDisplay: '+260 979 197 369',
+  whatsappDigits: '260979197369',
   posterHours: '08:00–17:00 Mon–Sat',
   email: 'admissions@kingsbridgemonze.zm',
   location: 'Monze, Southern Province, Zambia',

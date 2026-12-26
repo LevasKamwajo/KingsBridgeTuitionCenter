@@ -54,7 +54,7 @@ export function ReportCardModal({student, assessments, attendance, onClose}: Rep
             <p className="text-xs text-[#52605A] mt-1">
               Monze, Southern Province, Zambia · ECZ Academic Tuition &amp; Online Classes
             </p>
-            <p className="text-xs text-[#52605A]">admissions@kingsbridgemonze.zm · +260 978 404 348</p>
+            <p className="text-xs text-[#52605A]">admissions@kingsbridgemonze.zm · +260 979 197 369</p>
           </div>
           <div className="text-left sm:text-right">
             <p className="text-xs font-semibold text-[#0F4C3A]">Official Learner Progress Report</p>
@@ -209,7 +209,7 @@ export function FeeReceiptModal({receipt, onClose}: FeeReceiptModalProps) {
         </div>
 
         <p className="text-[11px] text-[#52605A] pt-4 border-t border-[#E2E5DE]">
-          Issued under KingsBridge Tuition Center, Monze (Founder: Mr. Lovewel Moonze · +260 978 404 348). Thank you for investing in your learner&apos;s education.
+          Issued under KingsBridge Tuition Center, Monze (Founder: Mr. Lovewel Moonze · +260 979 197 369). Thank you for investing in your learner&apos;s education.
         </p>
       </div>
     </div>
