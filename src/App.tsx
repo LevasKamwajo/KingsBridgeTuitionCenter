@@ -149,7 +149,13 @@ export default function App() {
       setView('portal');
     } catch (err) {
       console.error('Sign in failed:', err);
-      setAuthError('Sign-in was cancelled or blocked. Please try again.');
+      const code = (err as {code?: string})?.code || '';
+      const msg = err instanceof Error ? err.message : '';
+      if (code === 'auth/popup-blocked' || msg.includes('disallowed_useragent') || code === 'auth/operation-not-supported-in-this-environment') {
+        setAuthError('Sign-in was blocked by this in-app browser. Tap the menu (⋮) and choose "Open in Chrome", then try again.');
+      } else {
+        setAuthError('Sign-in was cancelled or blocked. If opened from WhatsApp, tap ⋮ and choose "Open in Chrome".');
+      }
     }
   };
 

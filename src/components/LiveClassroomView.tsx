@@ -505,23 +505,23 @@ export function LiveClassroomView({
   return (
     <div className="min-h-screen bg-[#F9F9F7] flex flex-col">
       {/* Classroom Header */}
-      <header className="h-14 bg-white border-b border-[#E2E5DE] px-4 lg:px-6 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="sticky top-0 z-30 min-h-14 bg-white border-b border-[#E2E5DE] px-3 sm:px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-4 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52605A] hover:text-[#13201B] cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#13201B] bg-[#F9F9F7] border border-[#CBD0C8] rounded-md hover:bg-[#E8F0ED] hover:border-[#0F4C3A] hover:text-[#0F4C3A] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="w-4 h-4" />
-            Back
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>Back</span>
           </button>
-          <span className="text-[#E2E5DE]" aria-hidden="true">|</span>
+          <span className="text-[#E2E5DE] hidden sm:inline" aria-hidden="true">|</span>
           <div className="min-w-0">
             <h1 className="font-serif text-sm sm:text-base font-semibold text-[#13201B] truncate">
               {session.courseTitle}
             </h1>
             <p className="text-[11px] text-[#52605A] truncate">
-              {session.tutorName} · {session.dateLabel} · {connected ? 'Room Synced' : 'Reconnecting'}
+              {session.tutorName} · {session.dateLabel} · {connected ? 'Room Synced' : 'Local Board'}
             </p>
           </div>
         </div>
