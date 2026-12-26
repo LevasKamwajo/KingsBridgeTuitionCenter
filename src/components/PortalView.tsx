@@ -266,6 +266,8 @@ export function PortalView({
     !isAdmin && myAssignedSubjects.length > 0 ? myAssignedSubjects : [...AVAILABLE_SUBJECTS];
   const [liveSubject, setLiveSubject] = useState<string>(allowedLiveSubjects[0] || 'Mathematics');
   const [liveTopic, setLiveTopic] = useState('');
+  const [liveProvider, setLiveProvider] = useState<MeetingProvider>('Jitsi Built-In');
+  const [liveMeetingUrl, setLiveMeetingUrl] = useState('');
   const [livePublishSession, setLivePublishSession] = useState(true);
 
   const [showGradeForm, setShowGradeForm] = useState(false);
@@ -815,11 +817,17 @@ export function PortalView({
     const chosenSubject = (
       allowedLiveSubjects.includes(liveSubject) ? liveSubject : allowedLiveSubjects[0] || 'Mathematics'
     ).trim();
+    const trimmedUrl = liveMeetingUrl.trim();
+    if (liveProvider !== 'Jitsi Built-In' && !/^https?:\/\//i.test(trimmedUrl)) {
+      notify(`Please paste a valid https:// ${liveProvider} link (or switch to Built-In Video).`);
+      return;
+    }
     const title = liveTopic.trim() || `${chosenSubject} Live Class`;
     const nowTime = new Date().toTimeString().slice(0, 5);
     const endDate = new Date(Date.now() + 90 * 60000);
     const endTime = endDate.toTimeString().slice(0, 5);
     const roomSlug = sanitizeId(`kb-monze-${chosenSubject}-${Date.now().toString(36).slice(-4)}`);
+    const meetingUrl = liveProvider === 'Jitsi Built-In' ? '' : trimmedUrl;
 
     if (livePublishSession) {
       setActionBusy(true);
@@ -833,12 +841,13 @@ export function PortalView({
           startTime: nowTime,
           endTime,
           mode: 'Online Live',
-          meetingProvider: 'Jitsi Built-In',
-          meetingUrl: '',
+          meetingProvider: liveProvider,
+          meetingUrl,
           status: 'Live',
           roomId: roomSlug,
         });
         setLiveTopic('');
+        setLiveMeetingUrl('');
         await onRefresh();
         onOpenClassroom(created, 'video');
       } catch {
@@ -855,8 +864,8 @@ export function PortalView({
             endTime,
             mode: 'Online Live',
             roomId: roomSlug,
-            meetingProvider: 'Jitsi Built-In',
-            meetingUrl: '',
+            meetingProvider: liveProvider,
+            meetingUrl,
             status: 'Live',
             visibility: 'enrolled',
           },
@@ -880,8 +889,8 @@ export function PortalView({
         endTime,
         mode: 'Online Live',
         roomId: roomSlug,
-        meetingProvider: 'Jitsi Built-In',
-        meetingUrl: '',
+        meetingProvider: liveProvider,
+        meetingUrl,
         status: 'Live',
         visibility: 'enrolled',
       },
@@ -1924,7 +1933,7 @@ export function PortalView({
                           ))}
                         </select>
                       </div>
-                      <div className="sm:col-span-5 space-y-1">
+                      <div className="sm:col-span-4 space-y-1">
                         <label htmlFor="live-topic-input" className="text-[11px] font-semibold text-[#52605A]">
                           Lesson Topic (optional)
                         </label>
@@ -1936,26 +1945,60 @@ export function PortalView({
                           className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white"
                         />
                       </div>
-                      <div className="sm:col-span-3">
-                        <button
-                          type="submit"
-                          disabled={actionBusy}
-                          className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                      <div className="sm:col-span-4 space-y-1">
+                        <label htmlFor="live-provider-select" className="text-[11px] font-semibold text-[#52605A]">
+                          Video Method
+                        </label>
+                        <select
+                          id="live-provider-select"
+                          value={liveProvider}
+                          onChange={(e) => setLiveProvider(e.target.value as MeetingProvider)}
+                          className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white"
                         >
-                          <Video className="w-3.5 h-3.5" />
-                          {actionBusy ? 'Starting...' : 'Start Live Video'}
-                        </button>
+                          <option value="Jitsi Built-In">Built-In Video (No Login)</option>
+                          <option value="Google Meet">Google Meet Link</option>
+                          <option value="Zoom">Zoom Link</option>
+                        </select>
                       </div>
                     </div>
-                    <label className="inline-flex items-center gap-2 text-xs text-[#52605A] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={livePublishSession}
-                        onChange={(e) => setLivePublishSession(e.target.checked)}
-                        className="accent-[#0F4C3A]"
-                      />
-                      Also list this class as Live so learners who paid for this subject can join
-                    </label>
+                    {liveProvider !== 'Jitsi Built-In' && (
+                      <div className="space-y-1">
+                        <label htmlFor="live-meeting-url" className="text-[11px] font-semibold text-[#52605A]">
+                          {liveProvider} Invite Link *
+                        </label>
+                        <input
+                          id="live-meeting-url"
+                          type="url"
+                          value={liveMeetingUrl}
+                          onChange={(e) => setLiveMeetingUrl(e.target.value)}
+                          placeholder={
+                            liveProvider === 'Google Meet'
+                              ? 'https://meet.google.com/xxx-xxxx-xxx'
+                              : 'https://zoom.us/j/...'
+                          }
+                          className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white"
+                        />
+                      </div>
+                    )}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <label className="inline-flex items-center gap-2 text-xs text-[#52605A] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={livePublishSession}
+                          onChange={(e) => setLivePublishSession(e.target.checked)}
+                          className="accent-[#0F4C3A]"
+                        />
+                        Also list this class as Live so learners who paid for this subject can join
+                      </label>
+                      <button
+                        type="submit"
+                        disabled={actionBusy}
+                        className="inline-flex items-center justify-center gap-1.5 px-5 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] disabled:opacity-60 whitespace-nowrap cursor-pointer shrink-0"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        {actionBusy ? 'Starting...' : 'Start Live Video'}
+                      </button>
+                    </div>
                   </form>
                 )}
               </div>

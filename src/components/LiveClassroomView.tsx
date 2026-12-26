@@ -2,15 +2,18 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   ArrowLeft,
   Circle,
+  Copy,
   Download,
   Eraser,
   ExternalLink,
   Hand,
+  HelpCircle,
   Highlighter,
   LogOut,
   MessageSquare,
   Minus,
   PenTool,
+  RefreshCw,
   Send,
   Square,
   Trash2,
@@ -21,6 +24,7 @@ import {
   FileText,
   Check,
 } from 'lucide-react';
+import {buildWhatsAppUrl} from '../lib/catalog';
 import type {ClassSession, ResourceItem} from '../types';
 import {
   clearClassroomStrokes,
@@ -57,6 +61,35 @@ interface LiveClassroomViewProps {
 
 const COLORS = ['#13201B', '#0F4C3A', '#1D4ED8', '#B42318', '#9C7125', '#FFFFFF'];
 
+const VIDEO_SERVERS = [
+  {
+    id: 'ffmuc',
+    label: 'Server 1 · No Login',
+    domain: 'meet.ffmuc.net',
+    note: 'Recommended — no moderator login or 5-min limit.',
+  },
+  {
+    id: 'jitsi',
+    label: 'Server 2 · Jitsi Official',
+    domain: 'meet.jit.si',
+    note: 'Backup server — may ask the tutor to sign in first.',
+  },
+  {
+    id: 'fsf',
+    label: 'Server 3 · FSF Backup',
+    domain: 'jitsi.member.fsf.org',
+    note: 'Free community backup if other servers are slow.',
+  },
+] as const;
+
+type VideoServerId = (typeof VIDEO_SERVERS)[number]['id'];
+
+function safeHttpUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return '';
+}
+
 export function LiveClassroomView({
   session,
   resources,
@@ -71,6 +104,10 @@ export function LiveClassroomView({
 }: LiveClassroomViewProps) {
   const [stageMode, setStageMode] = useState<'whiteboard' | 'video'>(initialStageMode);
   const [sideTab, setSideTab] = useState<'chat' | 'people' | 'resources'>('chat');
+  const [videoServer, setVideoServer] = useState<VideoServerId>('ffmuc');
+  const [videoFrameKey, setVideoFrameKey] = useState(0);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [showVideoHelp, setShowVideoHelp] = useState(false);
 
   const [tool, setTool] = useState<DrawTool>('pen');
   const [color, setColor] = useState('#0F4C3A');
@@ -441,9 +478,27 @@ export function LiveClassroomView({
     }
   };
 
-  const jitsiRoomUrl = `https://meet.jit.si/KingsBridge-${roomId.replace(/[^a-zA-Z0-9]/g, '')}`;
+  const selectedServer = VIDEO_SERVERS.find((s) => s.id === videoServer) || VIDEO_SERVERS[0];
+  const cleanRoomToken = roomId.replace(/[^a-zA-Z0-9]/g, '') || 'General';
+  const safeDisplayName = userName.replace(/["'<>#&]/g, '').trim() || 'KingsBridge Member';
+  const jitsiBaseUrl = `https://${selectedServer.domain}/KingsBridge-${cleanRoomToken}`;
+  const jitsiEmbedUrl = `${jitsiBaseUrl}#config.disableDeepLinking=true&config.prejoinConfig.enabled=true&config.enableWelcomePage=false&config.disableInviteFunctions=true&interfaceConfig.MOBILE_APP_PROMO=false&interfaceConfig.SHOW_JITSI_WATERMARK=false&userInfo.displayName="${encodeURIComponent(safeDisplayName)}"`;
+  const externalMeetingUrl = safeHttpUrl(session.meetingUrl || '');
   const activeVideoUrl =
-    session.meetingProvider === 'Jitsi Built-In' ? jitsiRoomUrl : session.meetingUrl || jitsiRoomUrl;
+    session.meetingProvider === 'Jitsi Built-In' ? jitsiBaseUrl : externalMeetingUrl || jitsiBaseUrl;
+  const inviteWhatsAppUrl = buildWhatsAppUrl(
+    `Join our live KingsBridge ${session.subject} class (${session.courseTitle}):\n${activeVideoUrl}`,
+  );
+
+  const handleCopyVideoLink = async () => {
+    try {
+      await navigator.clipboard.writeText(activeVideoUrl);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2400);
+    } catch {
+      setShowVideoHelp(true);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#F9F9F7] flex flex-col">
@@ -708,44 +763,144 @@ export function LiveClassroomView({
             <div className="flex-1 bg-[#13201B] flex flex-col">
               {session.meetingProvider === 'Jitsi Built-In' ? (
                 <div className="flex-1 flex flex-col">
-                  <div className="px-4 py-2.5 bg-[#0D1713] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-white/80">
-                    <span>{session.subject} · Embedded Jitsi Room · Room ID: <span className="font-mono">{roomId}</span></span>
-                    <a
-                      href={activeVideoUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-white underline underline-offset-4"
-                    >
-                      Open in new tab
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                  {/* Video Controls Bar */}
+                  <div className="px-3 sm:px-4 py-2.5 bg-[#0D1713] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-white/85">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="font-semibold text-white whitespace-nowrap">{session.subject}</span>
+                      <select
+                        aria-label="Choose video server"
+                        value={videoServer}
+                        onChange={(e) => {
+                          setVideoServer(e.target.value as VideoServerId);
+                          setVideoFrameKey((k) => k + 1);
+                        }}
+                        className="px-2 py-1 text-[11px] font-medium bg-[#1A2A24] text-white border border-white/20 rounded focus:outline-none focus:border-white/50 cursor-pointer"
+                      >
+                        {VIDEO_SERVERS.map((srv) => (
+                          <option key={srv.id} value={srv.id}>
+                            {srv.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setVideoFrameKey((k) => k + 1)}
+                        title="Reload video"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white/90 bg-white/10 hover:bg-white/20 rounded cursor-pointer whitespace-nowrap"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span className="hidden sm:inline">Reload</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyVideoLink}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white/90 bg-white/10 hover:bg-white/20 rounded cursor-pointer whitespace-nowrap"
+                      >
+                        {linkCopied ? <Check className="w-3 h-3 text-[#6CE9A6]" /> : <Copy className="w-3 h-3" />}
+                        {linkCopied ? 'Copied!' : 'Copy Link'}
+                      </button>
+                      <a
+                        href={inviteWhatsAppUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white/90 bg-[#0F4C3A] hover:bg-[#14634C] rounded whitespace-nowrap"
+                      >
+                        WhatsApp
+                      </a>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowVideoHelp((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white/80 hover:text-white cursor-pointer whitespace-nowrap"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5" />
+                        Help
+                      </button>
+                      <a
+                        href={activeVideoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#13201B] bg-white hover:bg-[#E8F0ED] rounded whitespace-nowrap"
+                      >
+                        Open Full Screen
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
                   </div>
+
+                  {/* Quick mobile / troubleshooting strip */}
+                  <div className="px-3 sm:px-4 py-2 bg-[#162721] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/80">
+                    <span>
+                      {selectedServer.note}{' '}
+                      <span className="text-white font-medium">
+                        On a phone or if camera/mic is blocked, tap Open Full Screen.
+                      </span>
+                    </span>
+                    <span className="font-mono text-white/60">Room: {cleanRoomToken}</span>
+                  </div>
+
+                  {showVideoHelp && (
+                    <div className="px-4 py-3 bg-[#FDF8EE] text-[#13201B] border-b border-[#9C7125]/30 text-xs space-y-2">
+                      <p className="font-semibold">Quick fixes if live video is not loading:</p>
+                      <ul className="list-disc pl-5 space-y-1 text-[#52605A]">
+                        <li>
+                          <strong className="text-[#13201B]">Asked to sign in or 5-minute limit?</strong> Keep{' '}
+                          <strong>Server 1 · No Login</strong> selected (not Jitsi Official).
+                        </li>
+                        <li>
+                          <strong className="text-[#13201B]">Black screen or mic/camera blocked on phone?</strong> Tap{' '}
+                          <strong>Open Full Screen</strong> to launch in Chrome or Safari directly, then allow Camera &amp; Microphone.
+                        </li>
+                        <li>
+                          <strong className="text-[#13201B]">Weak network?</strong> Switch to <strong>Server 3 · FSF Backup</strong>, turn off camera and use audio + shared <strong>Whiteboard</strong>.
+                        </li>
+                        <li>
+                          Direct link:{' '}
+                          <span className="font-mono break-all text-[#13201B]">{activeVideoUrl}</span>
+                        </li>
+                      </ul>
+                    </div>
+                  )}
+
                   <iframe
-                    src={`${jitsiRoomUrl}#userInfo.displayName="${encodeURIComponent(userName)}"`}
+                    key={`${selectedServer.id}-${videoFrameKey}`}
+                    src={jitsiEmbedUrl}
                     title={`Live video classroom for ${session.courseTitle}`}
-                    allow="camera; microphone; fullscreen; display-capture; autoplay"
-                    className="w-full flex-1 min-h-[480px] border-0"
+                    allow="camera; microphone; fullscreen; display-capture; autoplay; clipboard-write; speaker-selection"
+                    allowFullScreen
+                    className="w-full flex-1 min-h-[420px] sm:min-h-[500px] border-0 bg-[#0D1713]"
                   />
                 </div>
               ) : (
-                <div className="flex-1 flex items-center justify-center p-8">
-                  <div className="max-w-md w-full bg-white rounded-lg p-8 text-center space-y-4">
+                <div className="flex-1 flex items-center justify-center p-6 sm:p-8">
+                  <div className="max-w-md w-full bg-white rounded-lg p-6 sm:p-8 text-center space-y-4">
                     <Video className="w-10 h-10 text-[#0F4C3A] mx-auto" />
                     <h2 className="font-serif text-2xl font-semibold text-[#13201B]">
                       {session.meetingProvider} Session
                     </h2>
                     <p className="text-sm text-[#52605A]">
-                      This class is linked to an external {session.meetingProvider} room. Launch the call below while keeping the shared whiteboard and chat open here.
+                      {session.subject} · This class uses an external {session.meetingProvider} link. Launch the call below while keeping the shared whiteboard and chat open here.
                     </p>
-                    <a
-                      href={activeVideoUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C]"
-                    >
-                      Join {session.meetingProvider} Call
-                      <ExternalLink className="w-4 h-4" />
-                    </a>
+                    <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
+                      <a
+                        href={activeVideoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C]"
+                      >
+                        Join {session.meetingProvider} Call
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={handleCopyVideoLink}
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold border border-[#E2E5DE] text-[#13201B] rounded-md hover:bg-[#F1F2EE] cursor-pointer"
+                      >
+                        {linkCopied ? <Check className="w-3.5 h-3.5 text-[#0F4C3A]" /> : <Copy className="w-3.5 h-3.5" />}
+                        {linkCopied ? 'Copied!' : 'Copy Link'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
