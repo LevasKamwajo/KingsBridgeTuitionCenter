@@ -21,7 +21,7 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import {CENTER_CONTACT, LEARNER_LEVELS, PREVIEW_SESSION, buildWhatsAppUrl, formatCurrency} from '../lib/catalog';
+import {ASSETS, CENTER_CONTACT, LEARNER_LEVELS, PREVIEW_SESSION, buildWhatsAppUrl, formatCurrency} from '../lib/catalog';
 import {
   createAssessment,
   createClassSession,
@@ -545,9 +545,14 @@ export function PortalView({
           <button
             type="button"
             onClick={onViewPublicSite}
-            className="font-serif text-xl font-semibold tracking-tight text-[#13201B] cursor-pointer"
+            className="inline-flex items-center gap-2.5 font-serif text-xl font-semibold tracking-tight text-[#13201B] cursor-pointer"
           >
-            KingsBridge
+            <img
+              src={ASSETS.logoMark}
+              alt="KingsBridge Tuition Center logo"
+              className="w-8 h-8 object-contain shrink-0"
+            />
+            <span>KingsBridge</span>
           </button>
         </div>
 

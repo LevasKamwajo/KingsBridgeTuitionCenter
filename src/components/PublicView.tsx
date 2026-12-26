@@ -124,9 +124,14 @@ export function PublicView({
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#top"
-            className="font-serif text-xl font-semibold tracking-tight text-[#13201B] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2.5 font-serif text-xl font-semibold tracking-tight text-[#13201B] whitespace-nowrap shrink-0"
           >
-            KingsBridge
+            <img
+              src={ASSETS.logoMark}
+              alt="KingsBridge Tuition Center logo"
+              className="w-8 h-8 object-contain shrink-0"
+            />
+            <span>KingsBridge</span>
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#52605A]">
@@ -769,8 +774,12 @@ export function PublicView({
       {/* Quiet Footer */}
       <footer className="bg-[#F9F9F7] border-t border-[#E2E5DE]">
         <div className="max-w-7xl mx-auto px-6 py-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 text-sm text-[#52605A]">
-          <div className="space-y-1">
-            <span className="font-serif text-lg font-semibold text-[#13201B]">KingsBridge</span>
+          <div className="space-y-2">
+            <img
+              src={ASSETS.logoFull}
+              alt="KingsBridge Tuition Center"
+              className="h-14 w-auto object-contain"
+            />
             <p className="text-xs">© {new Date().getFullYear()} KingsBridge Tuition Center · Monze, Zambia. Founded by {CENTER_CONTACT.founderFullName}.</p>
           </div>
           <div className="flex flex-wrap items-center gap-6 text-xs">

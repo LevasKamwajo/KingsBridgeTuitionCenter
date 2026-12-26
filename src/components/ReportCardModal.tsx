@@ -1,6 +1,6 @@
 import React from 'react';
 import {Printer, X} from 'lucide-react';
-import {formatCurrency} from '../lib/catalog';
+import {ASSETS, formatCurrency} from '../lib/catalog';
 import type {Assessment, AttendanceRecord, PaymentReceipt, Student} from '../types';
 
 interface ReportCardModalProps {
@@ -49,12 +49,19 @@ export function ReportCardModal({student, assessments, attendance, onClose}: Rep
 
         {/* Official Report Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b-2 border-[#0F4C3A] pb-5">
-          <div>
-            <p className="font-serif text-2xl font-semibold text-[#13201B]">KingsBridge Tuition Center</p>
-            <p className="text-xs text-[#52605A] mt-1">
-              Monze, Southern Province, Zambia · ECZ Academic Tuition &amp; Online Classes
-            </p>
-            <p className="text-xs text-[#52605A]">admissions@kingsbridgemonze.zm · +260 979 197 369</p>
+          <div className="flex items-start gap-3">
+            <img
+              src={ASSETS.logoMark}
+              alt="KingsBridge Tuition Center logo"
+              className="w-11 h-11 object-contain shrink-0 mt-0.5"
+            />
+            <div>
+              <p className="font-serif text-2xl font-semibold text-[#13201B]">KingsBridge Tuition Center</p>
+              <p className="text-xs text-[#52605A] mt-1">
+                Monze, Southern Province, Zambia · ECZ Academic Tuition &amp; Online Classes
+              </p>
+              <p className="text-xs text-[#52605A]">admissions@kingsbridgemonze.zm · +260 979 197 369</p>
+            </div>
           </div>
           <div className="text-left sm:text-right">
             <p className="text-xs font-semibold text-[#0F4C3A]">Official Learner Progress Report</p>
@@ -168,9 +175,16 @@ export function FeeReceiptModal({receipt, onClose}: FeeReceiptModalProps) {
           </div>
         </div>
 
-        <div className="border-b-2 border-[#0F4C3A] pb-4 space-y-1">
-          <p className="font-serif text-xl font-semibold text-[#13201B]">KingsBridge Tuition Center</p>
-          <p className="text-xs text-[#52605A]">Monze, Southern Province, Zambia · Official Mobile Money Receipt</p>
+        <div className="border-b-2 border-[#0F4C3A] pb-4 flex items-center gap-3">
+          <img
+            src={ASSETS.logoMark}
+            alt="KingsBridge Tuition Center logo"
+            className="w-10 h-10 object-contain shrink-0"
+          />
+          <div className="space-y-0.5">
+            <p className="font-serif text-xl font-semibold text-[#13201B]">KingsBridge Tuition Center</p>
+            <p className="text-xs text-[#52605A]">Monze, Southern Province, Zambia · Official Mobile Money Receipt</p>
+          </div>
         </div>
 
         <div className="space-y-2.5 text-sm divide-y divide-[#E2E5DE]">

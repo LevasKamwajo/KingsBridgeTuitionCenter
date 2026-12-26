@@ -7,6 +7,8 @@ export const ASSETS = {
   classroomDesk: `${BASE}src/assets/images/classroom_live_session_1798265858365.jpg`,
   founderMoonze: `${BASE}assets/aistudio/FB_IMG_17982677494309136_4febeb75.jpg`,
   tuitionPoster: `${BASE}assets/aistudio/FB_IMG_17982686246503912_56df878a.jpg`,
+  logoMark: `${BASE}kt-mark.png`,
+  logoFull: `${BASE}kingsbridge-logo.png`,
 };
 
 export const CENTER_CONTACT = {

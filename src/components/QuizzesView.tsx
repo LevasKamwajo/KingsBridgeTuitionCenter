@@ -1,6 +1,6 @@
 import React, {useMemo, useState} from 'react';
 import {ArrowLeft, CheckCircle2, Printer, RotateCcw, XCircle} from 'lucide-react';
-import {CENTER_CONTACT} from '../lib/catalog';
+import {ASSETS, CENTER_CONTACT} from '../lib/catalog';
 import {ECZ_QUIZ_SETS, calculateEczGrade, type QuizSet} from '../lib/eczQuizzes';
 import type {QuizAttempt} from '../types';
 
@@ -188,12 +188,21 @@ export function QuizzesView({
         <div className="space-y-6 print-sheet">
           {/* Print-only worksheet header */}
           <div className="print-only border-b-2 border-[#0F4C3A] pb-4 mb-6">
-            <h1 className="font-serif text-2xl font-semibold text-[#13201B]">
-              KingsBridge Tuition Center — Monze, Zambia
-            </h1>
-            <p className="text-xs text-[#52605A]">
-              Founder: {CENTER_CONTACT.founderFullName} · {CENTER_CONTACT.phoneDisplay} · {selectedSet.paperCode} ({selectedSet.level})
-            </p>
+            <div className="flex items-center gap-3">
+              <img
+                src={ASSETS.logoMark}
+                alt="KingsBridge Tuition Center logo"
+                className="w-10 h-10 object-contain shrink-0"
+              />
+              <div>
+                <h1 className="font-serif text-2xl font-semibold text-[#13201B]">
+                  KingsBridge Tuition Center — Monze, Zambia
+                </h1>
+                <p className="text-xs text-[#52605A]">
+                  Founder: {CENTER_CONTACT.founderFullName} · {CENTER_CONTACT.phoneDisplay} · {selectedSet.paperCode} ({selectedSet.level})
+                </p>
+              </div>
+            </div>
             <h2 className="font-serif text-lg font-semibold text-[#13201B] mt-2">{selectedSet.title}</h2>
             <div className="mt-4 grid grid-cols-3 gap-4 text-xs text-[#13201B]">
               <p>Learner Name: ________________________</p>
