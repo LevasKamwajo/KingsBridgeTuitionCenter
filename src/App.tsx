@@ -1,6 +1,13 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {onAuthStateChanged, signInWithPopup, signOut} from 'firebase/auth';
-import {auth, googleProvider, testConnection, ADMIN_EMAIL} from './lib/firebase';
+import {
+  auth,
+  googleProvider,
+  sendResetEmail,
+  signInWithEmail,
+  testConnection,
+  ADMIN_EMAIL,
+} from './lib/firebase';
 import {
   ensureUserProfile,
   fetchPortalData,
@@ -9,14 +16,16 @@ import {
   logAttendance,
   saveQuizAttempt,
 } from './lib/firestoreService';
-import {PREVIEW_RESOURCES, PREVIEW_SESSION, PUBLIC_COURSES_FALLBACK} from './lib/catalog';
+import {PREVIEW_RESOURCES, PREVIEW_SESSION, PUBLIC_COURSES_FALLBACK, canLearnerAttendSession} from './lib/catalog';
 import {ErrorBoundary} from './components/ErrorBoundary';
 import {PublicView} from './components/PublicView';
 import {PortalView} from './components/PortalView';
 import {LiveClassroomView} from './components/LiveClassroomView';
 import {QuizzesView} from './components/QuizzesView';
 import {OfflineBanner} from './components/PWAInstallButton';
+import {SignInModal} from './components/SignInModal';
 import type {
+  AdminInvite,
   Assessment,
   AttendanceRecord,
   ClassSession,
@@ -40,6 +49,7 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [portalLoading, setPortalLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [showSignInModal, setShowSignInModal] = useState(false);
 
   const [publicCourses, setPublicCourses] = useState<Course[]>(PUBLIC_COURSES_FALLBACK);
   const [courses, setCourses] = useState<Course[]>([]);
@@ -53,7 +63,9 @@ export default function App() {
   const [resources, setResources] = useState<ResourceItem[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [tutorInvites, setTutorInvites] = useState<TutorInvite[]>([]);
+  const [adminInvites, setAdminInvites] = useState<AdminInvite[]>([]);
   const [publicTutors, setPublicTutors] = useState<PublicTutor[]>([]);
+  const [myAssignedSubjects, setMyAssignedSubjects] = useState<string[]>([]);
   const [activeSession, setActiveSession] = useState<ClassSession>(PREVIEW_SESSION);
 
   useEffect(() => {
@@ -83,7 +95,7 @@ export default function App() {
         (Boolean(auth.currentUser?.emailVerified) &&
           userProfile.email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
       const staffFlag = adminFlag || userProfile.role === 'tutor';
-      const data = await fetchPortalData(userProfile.uid, adminFlag, staffFlag);
+      const data = await fetchPortalData(userProfile.uid, adminFlag, staffFlag, userProfile.email);
       setCourses(data.courses);
       if (data.courses.length > 0) setPublicCourses(data.courses);
       setSessions(data.sessions);
@@ -96,6 +108,8 @@ export default function App() {
       setResources(data.resources);
       setInquiries(data.inquiries);
       setTutorInvites(data.tutorInvites);
+      setAdminInvites(data.adminInvites);
+      setMyAssignedSubjects(data.myAssignedSubjects || []);
       if (adminFlag) {
         setPublicTutors(data.publicTutors);
       } else {
@@ -136,27 +150,33 @@ export default function App() {
         setResources([]);
         setInquiries([]);
         setTutorInvites([]);
+        setAdminInvites([]);
+        setMyAssignedSubjects([]);
       }
       setAuthReady(true);
     });
     return unsub;
   }, [loadPortal]);
 
-  const handleSignIn = async () => {
+  const handleOpenSignIn = () => {
     setAuthError('');
-    try {
-      await signInWithPopup(auth, googleProvider);
-      setView('portal');
-    } catch (err) {
-      console.error('Sign in failed:', err);
-      const code = (err as {code?: string})?.code || '';
-      const msg = err instanceof Error ? err.message : '';
-      if (code === 'auth/popup-blocked' || msg.includes('disallowed_useragent') || code === 'auth/operation-not-supported-in-this-environment') {
-        setAuthError('Sign-in was blocked by this in-app browser. Tap the menu (⋮) and choose "Open in Chrome", then try again.');
-      } else {
-        setAuthError('Sign-in was cancelled or blocked. If opened from WhatsApp, tap ⋮ and choose "Open in Chrome".');
-      }
-    }
+    setShowSignInModal(true);
+  };
+
+  const handleGoogleSignIn = async () => {
+    setAuthError('');
+    await signInWithPopup(auth, googleProvider);
+    setView('portal');
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    setAuthError('');
+    await signInWithEmail(email, password);
+    setView('portal');
+  };
+
+  const handleResetPassword = async (email: string) => {
+    await sendResetEmail(email);
   };
 
   const handleSignOut = async () => {
@@ -165,12 +185,23 @@ export default function App() {
   };
 
   const handleOpenClassroom = (sess: ClassSession) => {
+    if (profile && !isStaff && !canLearnerAttendSession(sess, students, isStaff)) {
+      setAuthError(
+        `Access locked: You have not paid for ${sess.subject} (${sess.courseTitle}). Go to Fees & MoMo to pay K100/month and unlock this subject.`,
+      );
+      setView('portal');
+      return;
+    }
+    setAuthError('');
     setActiveSession(sess);
     setView('classroom');
   };
 
   const handleClassroomAttendance = async () => {
     if (!profile) return;
+    if (!isStaff && !canLearnerAttendSession(activeSession, students, isStaff)) {
+      return;
+    }
     await logAttendance({
       sessionId: activeSession.id,
       courseTitle: activeSession.courseTitle,
@@ -238,7 +269,9 @@ export default function App() {
           resources={resources}
           inquiries={inquiries}
           tutorInvites={tutorInvites}
+          adminInvites={adminInvites}
           publicTutors={publicTutors}
+          myAssignedSubjects={myAssignedSubjects}
           onRefresh={() => loadPortal(profile)}
           onOpenClassroom={handleOpenClassroom}
           onViewPublicSite={() => setView('public')}
@@ -252,7 +285,15 @@ export default function App() {
           onEnterPortal={() => setView('portal')}
           onOpenDemoClassroom={() => handleOpenClassroom(sessions[0] || PREVIEW_SESSION)}
           onOpenQuizzes={() => setView('quizzes')}
-          onSignIn={handleSignIn}
+          onSignIn={handleOpenSignIn}
+        />
+      )}
+      {showSignInModal && (
+        <SignInModal
+          onClose={() => setShowSignInModal(false)}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onResetPassword={handleResetPassword}
         />
       )}
       <OfflineBanner />

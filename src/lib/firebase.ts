@@ -1,6 +1,14 @@
-import {initializeApp} from 'firebase/app';
-import {getAuth, GoogleAuthProvider} from 'firebase/auth';
-import {doc, getDocFromServer, getFirestore} from 'firebase/firestore';
+import {getApps, initializeApp} from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
+import {doc, getDocFromServer, getFirestore, serverTimestamp, setDoc} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -8,6 +16,72 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export const ADMIN_EMAIL = 'levaskamwajo@gmail.com';
+
+const SECONDARY_APP_NAME = 'learner-provisioning';
+
+function getSecondaryServices() {
+  const existing = getApps().find((a) => a.name === SECONDARY_APP_NAME);
+  const secondaryApp = existing || initializeApp(firebaseConfig, SECONDARY_APP_NAME);
+  const secondaryAuth = getAuth(secondaryApp);
+  const secondaryDb = getFirestore(secondaryApp, firebaseConfig.firestoreDatabaseId);
+  return {secondaryAuth, secondaryDb};
+}
+
+export async function createLearnerAuthAccount(params: {
+  email: string;
+  password: string;
+  displayName: string;
+}): Promise<{uid: string; email: string}> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanName = params.displayName.trim().slice(0, 100) || cleanEmail.split('@')[0] || 'Learner';
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid learner email address.');
+  }
+  if (params.password.length < 8) {
+    throw new Error('Password must be at least 8 characters long.');
+  }
+
+  const {secondaryAuth, secondaryDb} = getSecondaryServices();
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, cleanEmail, params.password);
+    await updateProfile(cred.user, {displayName: cleanName});
+    await setDoc(doc(secondaryDb, 'users', cred.user.uid), {
+      uid: cred.user.uid,
+      displayName: cleanName,
+      email: cleanEmail,
+      role: 'student',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const createdUid = cred.user.uid;
+    await signOut(secondaryAuth);
+    return {uid: createdUid, email: cleanEmail};
+  } catch (err) {
+    await signOut(secondaryAuth).catch(() => {});
+    const code = (err as {code?: string})?.code || '';
+    if (code === 'auth/email-already-in-use') {
+      throw new Error('An account with this email already exists. Ask the learner to sign in or reset their password.');
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error('Enable Email/Password sign-in in Firebase Console → Authentication → Sign-in method first.');
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('Please choose a stronger password (at least 8 characters).');
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('Please enter a valid email address.');
+    }
+    throw err instanceof Error ? err : new Error('Could not create learner account.');
+  }
+}
+
+export async function signInWithEmail(email: string, password: string): Promise<void> {
+  await signInWithEmailAndPassword(auth, email.trim(), password);
+}
+
+export async function sendResetEmail(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
+}
 
 export enum OperationType {
   CREATE = 'create',

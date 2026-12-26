@@ -4,7 +4,7 @@ export type ClassFormat = 'In-Center' | 'Online Live' | 'Hybrid';
 export type MeetingProvider = 'Jitsi Built-In' | 'Zoom' | 'Google Meet';
 export type SessionStatus = 'Scheduled' | 'Live' | 'Completed' | 'Cancelled';
 export type FeeStatus = 'Paid' | 'Pending' | 'Overdue';
-export type StudentStatus = 'Active' | 'Trial' | 'Paused';
+export type StudentStatus = 'Active' | 'Trial' | 'Paused' | 'Disabled';
 export type AttendanceStatus = 'Present' | 'Late' | 'Absent';
 export type InquiryStatus = 'New' | 'Contacted' | 'Booked' | 'Enrolled';
 export type ResourceKind = 'Worksheet' | 'Lesson Notes' | 'Recording' | 'Past Paper';
@@ -47,6 +47,9 @@ export interface Student {
   feeStatus: FeeStatus;
   monthlyFeeDue: number;
   status: StudentStatus;
+  paymentDate?: string;
+  expiryDate?: string;
+  paidSubjects?: string[];
   notes: string;
 }
 
@@ -65,6 +68,7 @@ export interface ClassSession {
   meetingUrl: string;
   status: SessionStatus;
   visibility: 'enrolled';
+  createdByUid?: string;
 }
 
 export interface AttendanceRecord {
@@ -77,6 +81,7 @@ export interface AttendanceRecord {
   dateLabel: string;
   status: AttendanceStatus;
   joinedVia: 'In-Center' | 'Online Classroom' | 'Manual Log';
+  recordedByUid?: string;
 }
 
 export interface Assessment {
@@ -90,6 +95,7 @@ export interface Assessment {
   maxScore: number;
   gradeLabel: string;
   feedback: string;
+  authorUid?: string;
 }
 
 export interface Invoice {
@@ -133,6 +139,16 @@ export interface TutorInvite {
   email: string;
   fullName: string;
   subjectArea: string;
+  assignedSubjects?: string[];
+  linkedUid?: string;
+  phone: string;
+  status: 'Active' | 'Invited';
+}
+
+export interface AdminInvite {
+  id: string;
+  email: string;
+  fullName: string;
   phone: string;
   status: 'Active' | 'Invited';
 }
@@ -156,6 +172,7 @@ export interface ResourceItem {
   url: string;
   summary: string;
   visibility: 'enrolled';
+  authorUid?: string;
   authorName: string;
 }
 

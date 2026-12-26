@@ -62,7 +62,10 @@
         "attendanceRate": {"type": "number"},
         "feeStatus": {"type": "string", "enum": ["Paid", "Pending", "Overdue"]},
         "monthlyFeeDue": {"type": "number"},
-        "status": {"type": "string", "enum": ["Active", "Trial", "Paused"]},
+        "status": {"type": "string", "enum": ["Active", "Trial", "Paused", "Disabled"]},
+        "paymentDate": {"type": "string", "maxLength": 20},
+        "expiryDate": {"type": "string", "maxLength": 20},
+        "paidSubjectsCsv": {"type": "string", "maxLength": 500},
         "notes": {"type": "string", "maxLength": 500},
         "createdByUid": {"type": "string", "maxLength": 128},
         "createdAt": {"type": "string", "format": "date-time"},
@@ -229,12 +232,28 @@
         "email": {"type": "string", "format": "email", "maxLength": 160},
         "fullName": {"type": "string", "minLength": 2, "maxLength": 100},
         "subjectArea": {"type": "string", "minLength": 2, "maxLength": 100},
+        "assignedSubjectsCsv": {"type": "string", "maxLength": 500},
+        "linkedUid": {"type": "string", "maxLength": 128},
         "phone": {"type": "string", "maxLength": 40},
         "status": {"type": "string", "enum": ["Active", "Invited"]},
         "createdByUid": {"type": "string", "maxLength": 128},
         "createdAt": {"type": "string", "format": "date-time"}
       },
       "required": ["email", "fullName", "subjectArea", "phone", "status", "createdByUid", "createdAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Approved administrator email allowlist granting verified Google accounts co-admin access.",
+      "type": "object",
+      "properties": {
+        "email": {"type": "string", "format": "email", "maxLength": 160},
+        "fullName": {"type": "string", "minLength": 2, "maxLength": 100},
+        "phone": {"type": "string", "maxLength": 40},
+        "status": {"type": "string", "enum": ["Active", "Invited"]},
+        "createdByUid": {"type": "string", "maxLength": 128},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["email", "fullName", "phone", "status", "createdByUid", "createdAt"]
     },
     "PublicTutor": {
       "title": "PublicTutor",
@@ -365,6 +384,10 @@
     "/tutorInvites/{inviteId}": {
       "schema": {"$ref": "#/entities/TutorInvite"},
       "description": "Approved tutor email allowlist for tutor-specific logins."
+    },
+    "/adminInvites/{inviteId}": {
+      "schema": {"$ref": "#/entities/AdminInvite"},
+      "description": "Approved co-admin email allowlist for verified Google accounts."
     },
     "/publicTutors/{tutorId}": {
       "schema": {"$ref": "#/entities/PublicTutor"},

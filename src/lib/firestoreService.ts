@@ -13,8 +13,9 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {auth, db, handleFirestoreError, OperationType, ADMIN_EMAIL} from './firebase';
-import {PUBLIC_COURSES_FALLBACK, sanitizeId} from './catalog';
+import {PUBLIC_COURSES_FALLBACK, formatSubjectsCsv, parseSubjectsCsv, sanitizeId} from './catalog';
 import type {
+  AdminInvite,
   Assessment,
   AttendanceRecord,
   AttendanceStatus,
@@ -49,6 +50,28 @@ function makeDocId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function mapStudentDoc(id: string, raw: Record<string, unknown>): Student {
+  const hasCsv = typeof raw.paidSubjectsCsv === 'string';
+  return {
+    ...(raw as Omit<Student, 'id' | 'paidSubjects'>),
+    id,
+    paidSubjects: hasCsv ? parseSubjectsCsv(raw.paidSubjectsCsv as string) : undefined,
+  };
+}
+
+function mapTutorInviteDoc(id: string, raw: Record<string, unknown>): TutorInvite {
+  const csv = typeof raw.assignedSubjectsCsv === 'string'
+    ? raw.assignedSubjectsCsv
+    : typeof raw.subjectArea === 'string'
+      ? raw.subjectArea
+      : '';
+  return {
+    ...(raw as Omit<TutorInvite, 'id' | 'assignedSubjects'>),
+    id,
+    assignedSubjects: parseSubjectsCsv(csv),
+  };
+}
+
 export async function ensureUserProfile(user: {
   uid: string;
   displayName: string | null;
@@ -61,25 +84,66 @@ export async function ensureUserProfile(user: {
   const isOwnerAdmin = user.emailVerified && email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
   try {
+    let hasAdminRole = false;
     let hasTutorRole = false;
-    if (user.emailVerified && email) {
-      try {
-        const invSnap = await getDoc(doc(db, 'tutorInvites', emailInviteKey(email)));
-        if (invSnap.exists() && String(invSnap.data().email || '').toLowerCase() === email.toLowerCase()) {
-          hasTutorRole = true;
+    if (email) {
+      const inviteId = emailInviteKey(email);
+      if (user.emailVerified) {
+        try {
+          const admSnap = await getDoc(doc(db, 'adminInvites', inviteId));
+          if (admSnap.exists() && String(admSnap.data().email || '').toLowerCase() === email.toLowerCase()) {
+            hasAdminRole = true;
+          }
+        } catch {
+          // No admin invite found
         }
-      } catch {
-        // No invite found or not permitted; proceed as standard member
+      }
+      if (!hasAdminRole && !isOwnerAdmin) {
+        try {
+          const invSnap = await getDoc(doc(db, 'tutorInvites', inviteId));
+          if (invSnap.exists()) {
+            const invData = invSnap.data();
+            const emailMatch = user.emailVerified && String(invData.email || '').toLowerCase() === email.toLowerCase();
+            const uidMatch = Boolean(invData.linkedUid) && String(invData.linkedUid) === user.uid;
+            if (emailMatch || uidMatch) {
+              hasTutorRole = true;
+            }
+          }
+        } catch {
+          // No tutor invite found or not permitted; proceed as standard member
+        }
       }
     }
+
+    const ensureAdminRegistry = async () => {
+      try {
+        const admRef = doc(db, 'admins', user.uid);
+        const admDoc = await getDoc(admRef);
+        if (!admDoc.exists()) {
+          await setDoc(admRef, {
+            uid: user.uid,
+            email,
+            grantedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Ignore if already registered
+      }
+    };
 
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const data = snap.data();
-      let role = isOwnerAdmin ? 'admin' : data.role;
-      if (!isOwnerAdmin && role !== 'tutor' && hasTutorRole) {
+      let role = isOwnerAdmin || hasAdminRole ? 'admin' : data.role;
+      if ((isOwnerAdmin || hasAdminRole) && data.role !== 'admin') {
+        await updateDoc(ref, {role: 'admin', updatedAt: serverTimestamp()});
+        role = 'admin';
+      } else if (!isOwnerAdmin && !hasAdminRole && role !== 'tutor' && hasTutorRole) {
         await updateDoc(ref, {role: 'tutor', updatedAt: serverTimestamp()});
         role = 'tutor';
+      }
+      if (hasAdminRole) {
+        await ensureAdminRegistry();
       }
       return {
         id: snap.id,
@@ -90,7 +154,7 @@ export async function ensureUserProfile(user: {
       };
     }
 
-    const role = isOwnerAdmin ? 'admin' : hasTutorRole ? 'tutor' : 'parent';
+    const role = isOwnerAdmin || hasAdminRole ? 'admin' : hasTutorRole ? 'tutor' : 'parent';
     await setDoc(ref, {
       uid: user.uid,
       displayName,
@@ -99,6 +163,9 @@ export async function ensureUserProfile(user: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    if (hasAdminRole) {
+      await ensureAdminRegistry();
+    }
     return {id: user.uid, uid: user.uid, displayName, email, role};
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
@@ -155,7 +222,7 @@ export async function submitPublicInquiry(input: {
   }
 }
 
-export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: boolean) {
+export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: boolean, email?: string) {
   try {
     const coursesQ = isStaff
       ? query(collection(db, 'courses'), limit(50))
@@ -213,22 +280,36 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
 
     let inquiries: Inquiry[] = [];
     let tutorInvites: TutorInvite[] = [];
+    let adminInvites: AdminInvite[] = [];
     let publicTutors: PublicTutor[] = [];
+    let myAssignedSubjects: string[] = [];
     if (isAdmin) {
-      const [inquiriesSnap, tutorsSnap, pubTutorsSnap] = await Promise.all([
+      const [inquiriesSnap, tutorsSnap, adminsSnap, pubTutorsSnap] = await Promise.all([
         getDocs(query(collection(db, 'inquiries'), limit(60))),
         getDocs(query(collection(db, 'tutorInvites'), limit(40))),
+        getDocs(query(collection(db, 'adminInvites'), limit(30))),
         getDocs(query(collection(db, 'publicTutors'), limit(30))),
       ]);
       inquiries = inquiriesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Inquiry, 'id'>)}));
-      tutorInvites = tutorsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<TutorInvite, 'id'>)}));
+      tutorInvites = tutorsSnap.docs.map((d) => mapTutorInviteDoc(d.id, d.data() as Record<string, unknown>));
+      adminInvites = adminsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<AdminInvite, 'id'>)}));
       publicTutors = pubTutorsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<PublicTutor, 'id'>)}));
+    } else if (isStaff && email) {
+      try {
+        const myInvSnap = await getDoc(doc(db, 'tutorInvites', emailInviteKey(email)));
+        if (myInvSnap.exists()) {
+          const invite = mapTutorInviteDoc(myInvSnap.id, myInvSnap.data() as Record<string, unknown>);
+          myAssignedSubjects = invite.assignedSubjects || [];
+        }
+      } catch {
+        myAssignedSubjects = [];
+      }
     }
 
     return {
       courses: coursesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Course, 'id'>)})),
       sessions: sessionsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<ClassSession, 'id'>)})),
-      students: studentsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Student, 'id'>)})),
+      students: studentsSnap.docs.map((d) => mapStudentDoc(d.id, d.data() as Record<string, unknown>)),
       attendance: attendanceSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<AttendanceRecord, 'id'>)})),
       assessments: assessmentsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Assessment, 'id'>)})),
       invoices: invoicesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Invoice, 'id'>)})),
@@ -237,7 +318,9 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
       resources: resourcesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<ResourceItem, 'id'>)})),
       inquiries,
       tutorInvites,
+      adminInvites,
       publicTutors,
+      myAssignedSubjects,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'portal');
@@ -307,11 +390,16 @@ export async function createStudent(input: {
   primaryCourse: string;
   monthlyFeeDue: number;
   status: StudentStatus;
+  paymentDate?: string;
+  expiryDate?: string;
+  paidSubjects?: string[];
+  feeStatus?: FeeStatus;
   notes: string;
 }): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Not signed in');
   const id = makeDocId('stu');
+  const paidSubjectsCsv = formatSubjectsCsv(input.paidSubjects || []);
   try {
     await setDoc(doc(db, 'students', id), {
       fullName: input.fullName.trim().slice(0, 100),
@@ -321,9 +409,12 @@ export async function createStudent(input: {
       parentEmail: input.parentEmail.trim().slice(0, 160),
       primaryCourse: input.primaryCourse.trim().slice(0, 120),
       attendanceRate: 100,
-      feeStatus: 'Pending' as FeeStatus,
+      feeStatus: input.feeStatus || (input.paymentDate || paidSubjectsCsv ? 'Paid' : 'Pending'),
       monthlyFeeDue: Math.max(0, Math.min(20000, Number(input.monthlyFeeDue) || 0)),
       status: input.status,
+      paymentDate: (input.paymentDate || '').trim().slice(0, 20),
+      expiryDate: (input.expiryDate || '').trim().slice(0, 20),
+      paidSubjectsCsv,
       notes: input.notes.trim().slice(0, 500),
       createdByUid: uid,
       createdAt: serverTimestamp(),
@@ -340,6 +431,60 @@ export async function updateStudentFeeStatus(studentId: string, feeStatus: FeeSt
       feeStatus,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `students/${studentId}`);
+  }
+}
+
+export async function updateStudentStatus(studentId: string, status: StudentStatus): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'students', studentId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `students/${studentId}`);
+  }
+}
+
+export async function updateStudentBilling(
+  studentId: string,
+  updates: {
+    paymentDate: string;
+    expiryDate: string;
+    feeStatus?: FeeStatus;
+    status?: StudentStatus;
+  },
+): Promise<void> {
+  try {
+    const payload: Record<string, unknown> = {
+      paymentDate: updates.paymentDate.trim().slice(0, 20),
+      expiryDate: updates.expiryDate.trim().slice(0, 20),
+      updatedAt: serverTimestamp(),
+    };
+    if (updates.feeStatus) payload.feeStatus = updates.feeStatus;
+    if (updates.status) payload.status = updates.status;
+    await updateDoc(doc(db, 'students', studentId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `students/${studentId}`);
+  }
+}
+
+export async function updateStudentPaidSubjects(
+  studentId: string,
+  paidSubjects: string[],
+  monthlyFeeDue?: number,
+): Promise<void> {
+  try {
+    const paidSubjectsCsv = formatSubjectsCsv(paidSubjects);
+    const payload: Record<string, unknown> = {
+      paidSubjectsCsv,
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof monthlyFeeDue === 'number') {
+      payload.monthlyFeeDue = Math.max(0, Math.min(20000, monthlyFeeDue));
+    }
+    await updateDoc(doc(db, 'students', studentId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `students/${studentId}`);
   }
@@ -648,24 +793,53 @@ export async function createTutorInvite(input: {
   email: string;
   fullName: string;
   subjectArea: string;
+  assignedSubjects?: string[];
+  linkedUid?: string;
   phone: string;
 }): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Not signed in');
   const cleanEmail = input.email.trim().toLowerCase().slice(0, 160);
   const id = emailInviteKey(cleanEmail);
+  const assignedSubjectsCsv = formatSubjectsCsv(
+    input.assignedSubjects && input.assignedSubjects.length > 0
+      ? input.assignedSubjects
+      : parseSubjectsCsv(input.subjectArea),
+  );
+  const subjectArea = (assignedSubjectsCsv || input.subjectArea.trim() || 'General Tuition').slice(0, 100);
+  const payload: Record<string, unknown> = {
+    email: cleanEmail,
+    fullName: input.fullName.trim().slice(0, 100),
+    subjectArea,
+    assignedSubjectsCsv,
+    phone: input.phone.trim().slice(0, 40),
+    status: input.linkedUid ? 'Active' : 'Invited',
+    createdByUid: uid,
+    createdAt: serverTimestamp(),
+  };
+  if (input.linkedUid) {
+    payload.linkedUid = input.linkedUid.trim().slice(0, 128);
+  }
   try {
-    await setDoc(doc(db, 'tutorInvites', id), {
-      email: cleanEmail,
-      fullName: input.fullName.trim().slice(0, 100),
-      subjectArea: input.subjectArea.trim().slice(0, 100),
-      phone: input.phone.trim().slice(0, 40),
-      status: 'Invited',
-      createdByUid: uid,
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'tutorInvites', id), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `tutorInvites/${id}`);
+  }
+}
+
+export async function updateTutorSubjects(
+  inviteId: string,
+  assignedSubjects: string[],
+): Promise<void> {
+  const assignedSubjectsCsv = formatSubjectsCsv(assignedSubjects);
+  const subjectArea = (assignedSubjectsCsv || 'Unassigned').slice(0, 100);
+  try {
+    await updateDoc(doc(db, 'tutorInvites', inviteId), {
+      assignedSubjectsCsv,
+      subjectArea,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `tutorInvites/${inviteId}`);
   }
 }
 
@@ -674,6 +848,37 @@ export async function deleteTutorInvite(inviteId: string): Promise<void> {
     await deleteDoc(doc(db, 'tutorInvites', inviteId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `tutorInvites/${inviteId}`);
+  }
+}
+
+export async function createAdminInvite(input: {
+  email: string;
+  fullName: string;
+  phone: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const cleanEmail = input.email.trim().toLowerCase().slice(0, 160);
+  const id = emailInviteKey(cleanEmail);
+  try {
+    await setDoc(doc(db, 'adminInvites', id), {
+      email: cleanEmail,
+      fullName: input.fullName.trim().slice(0, 100),
+      phone: input.phone.trim().slice(0, 40),
+      status: 'Invited',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `adminInvites/${id}`);
+  }
+}
+
+export async function deleteAdminInvite(inviteId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'adminInvites', inviteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `adminInvites/${inviteId}`);
   }
 }
 

@@ -1,7 +1,10 @@
 import React, {useMemo, useState} from 'react';
 import {
+  AlertTriangle,
+  Ban,
   BookOpen,
   Calendar,
+  CheckCircle2,
   CheckSquare,
   ClipboardCheck,
   Copy,
@@ -11,18 +14,34 @@ import {
   GraduationCap,
   Inbox,
   LayoutDashboard,
+  Lock,
   LogOut,
   MessageSquare,
   Plus,
   Printer,
   Search,
+  ShieldCheck,
   Trash2,
   UserPlus,
   Users,
   Video,
 } from 'lucide-react';
-import {ASSETS, CENTER_CONTACT, LEARNER_LEVELS, PREVIEW_SESSION, buildWhatsAppUrl, formatCurrency} from '../lib/catalog';
 import {
+  ASSETS,
+  AVAILABLE_SUBJECTS,
+  CENTER_CONTACT,
+  LEARNER_LEVELS,
+  PREVIEW_SESSION,
+  buildWhatsAppUrl,
+  canLearnerAttendSession,
+  formatCurrency,
+  getStudentPaidSubjects,
+  isTutorAssignedToSession,
+  parseSubjectsCsv,
+} from '../lib/catalog';
+import {ADMIN_EMAIL, createLearnerAuthAccount} from '../lib/firebase';
+import {
+  createAdminInvite,
   createAssessment,
   createClassSession,
   createCourse,
@@ -30,6 +49,7 @@ import {
   createResource,
   createStudent,
   createTutorInvite,
+  deleteAdminInvite,
   deletePublicTutor,
   deleteResource,
   deleteStudentRecord,
@@ -42,7 +62,11 @@ import {
   updateInquiryStatus,
   updateInvoiceStatus,
   updateSessionStatus,
+  updateStudentBilling,
   updateStudentFeeStatus,
+  updateStudentPaidSubjects,
+  updateStudentStatus,
+  updateTutorSubjects,
   upsertPublicTutor,
   verifyMobileMoneyPayment,
 } from '../lib/firestoreService';
@@ -50,6 +74,7 @@ import {QuizzesView} from './QuizzesView';
 import {FeeReceiptModal, ReportCardModal} from './ReportCardModal';
 import {PWAInstallButton} from './PWAInstallButton';
 import type {
+  AdminInvite,
   Assessment,
   AttendanceRecord,
   AttendanceStatus,
@@ -75,6 +100,51 @@ import type {
   UserProfile,
 } from '../types';
 
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function addDaysIso(baseDate: string, days: number): string {
+  const safeBase = /^\d{4}-\d{2}-\d{2}$/.test(baseDate) ? baseDate : todayIso();
+  const dt = new Date(`${safeBase}T00:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+function getExpiryInfo(student: Student): {
+  state: 'disabled' | 'expired' | 'soon' | 'active' | 'none';
+  daysLeft: number | null;
+  label: string;
+} {
+  if (student.status === 'Disabled') {
+    return {state: 'disabled', daysLeft: null, label: 'Disabled'};
+  }
+  const exp = (student.expiryDate || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(exp)) {
+    if (student.feeStatus === 'Overdue') {
+      return {state: 'expired', daysLeft: null, label: 'Overdue'};
+    }
+    return {state: 'none', daysLeft: null, label: 'No date set'};
+  }
+  const now = new Date(`${todayIso()}T00:00:00Z`).getTime();
+  const target = new Date(`${exp}T00:00:00Z`).getTime();
+  const daysLeft = Math.round((target - now) / 86400000);
+  if (daysLeft < 0) {
+    return {
+      state: 'expired',
+      daysLeft,
+      label: `Expired ${Math.abs(daysLeft)}d ago`,
+    };
+  }
+  if (daysLeft === 0) {
+    return {state: 'soon', daysLeft: 0, label: 'Expires today'};
+  }
+  if (daysLeft <= 5) {
+    return {state: 'soon', daysLeft, label: `Expires in ${daysLeft}d`};
+  }
+  return {state: 'active', daysLeft, label: `${daysLeft}d left`};
+}
+
 interface PortalViewProps {
   profile: UserProfile;
   isAdmin: boolean;
@@ -91,7 +161,9 @@ interface PortalViewProps {
   resources: ResourceItem[];
   inquiries: Inquiry[];
   tutorInvites: TutorInvite[];
+  adminInvites: AdminInvite[];
   publicTutors: PublicTutor[];
+  myAssignedSubjects: string[];
   onRefresh: () => Promise<void>;
   onOpenClassroom: (session: ClassSession) => void;
   onViewPublicSite: () => void;
@@ -114,7 +186,9 @@ export function PortalView({
   resources,
   inquiries,
   tutorInvites,
+  adminInvites,
   publicTutors,
+  myAssignedSubjects,
   onRefresh,
   onOpenClassroom,
   onViewPublicSite,
@@ -135,7 +209,26 @@ export function PortalView({
   const [stuParentEmail, setStuParentEmail] = useState('');
   const [stuCourse, setStuCourse] = useState('ECZ Mathematics (4024) — SC & GCE');
   const [stuFee, setStuFee] = useState('100');
+  const [stuPaymentDate, setStuPaymentDate] = useState('');
+  const [stuExpiryDate, setStuExpiryDate] = useState('');
+  const [stuPaidSubjects, setStuPaidSubjects] = useState<string[]>(['Mathematics']);
   const [stuNotes, setStuNotes] = useState('');
+  const [stuCreateLogin, setStuCreateLogin] = useState(true);
+  const [stuLoginEmail, setStuLoginEmail] = useState('');
+  const [stuLoginPassword, setStuLoginPassword] = useState('');
+  const [createdLoginInfo, setCreatedLoginInfo] = useState<{
+    learnerName: string;
+    email: string;
+    password: string;
+  } | null>(null);
+
+  // Inline billing date & paid subjects editors
+  const [editingDatesId, setEditingDatesId] = useState<string | null>(null);
+  const [editPayDate, setEditPayDate] = useState('');
+  const [editExpDate, setEditExpDate] = useState('');
+  const [editingSubjectsId, setEditingSubjectsId] = useState<string | null>(null);
+  const [editSubjects, setEditSubjects] = useState<string[]>([]);
+  const [editSyncFee, setEditSyncFee] = useState(true);
 
   const [showCourseForm, setShowCourseForm] = useState(false);
   const [courseTitle, setCourseTitle] = useState('');
@@ -192,13 +285,31 @@ export function PortalView({
   const [showTutorForm, setShowTutorForm] = useState(false);
   const [tutorName, setTutorName] = useState('');
   const [tutorEmail, setTutorEmail] = useState('');
-  const [tutorSubject, setTutorSubject] = useState('Biology · Chemistry · Physics');
+  const [tutorSubject, setTutorSubject] = useState('Biology, Chemistry, Physics');
+  const [tutorAssignedSubjects, setTutorAssignedSubjects] = useState<string[]>(['Biology', 'Chemistry', 'Physics']);
   const [tutorPhone, setTutorPhone] = useState('');
   const [tutorRoleTitle, setTutorRoleTitle] = useState('Subject Tutor');
   const [tutorCredentials, setTutorCredentials] = useState('');
   const [tutorBio, setTutorBio] = useState('');
   const [tutorPhotoUrl, setTutorPhotoUrl] = useState('');
   const [tutorPublishPublic, setTutorPublishPublic] = useState(true);
+  const [tutorCreateLogin, setTutorCreateLogin] = useState(true);
+  const [tutorLoginPassword, setTutorLoginPassword] = useState('');
+  const [createdTutorLoginInfo, setCreatedTutorLoginInfo] = useState<{
+    tutorName: string;
+    email: string;
+    password: string;
+    subjects: string;
+  } | null>(null);
+  const [editingTutorSubjectsId, setEditingTutorSubjectsId] = useState<string | null>(null);
+  const [editTutorSubjects, setEditTutorSubjects] = useState<string[]>([]);
+  const [oversightTutorId, setOversightTutorId] = useState<string | null>(null);
+
+  // Co-Admin invite form
+  const [showAdminForm, setShowAdminForm] = useState(false);
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPhone, setAdminPhone] = useState('');
 
   // WhatsApp announcement draft
   const [announcementText, setAnnouncementText] = useState(
@@ -221,10 +332,33 @@ export function PortalView({
     {id: 'fees', label: 'Fees & MoMo', Icon: CreditCard},
     {id: 'resources', label: 'Resources', Icon: FileText},
     {id: 'inquiries', label: 'Trial Inquiries', Icon: Inbox, adminOnly: true},
-    {id: 'tutors', label: 'Staff & Tutors', Icon: UserPlus, adminOnly: true},
+    {id: 'tutors', label: 'Admins & Tutors', Icon: UserPlus, adminOnly: true},
   ];
 
   const visibleNav = navItems.filter((item) => !item.adminOnly || isAdmin);
+
+  const isLearnerDisabled =
+    !isStaff && students.length > 0 && students.every((s) => s.status === 'Disabled');
+
+  const billingReminders = useMemo(() => {
+    if (!isAdmin) return [];
+    const rank = (state: string) => {
+      if (state === 'expired') return 0;
+      if (state === 'disabled') return 1;
+      if (state === 'soon') return 2;
+      return 3;
+    };
+    return students
+      .map((student) => ({student, info: getExpiryInfo(student)}))
+      .filter(
+        ({student, info}) =>
+          info.state === 'expired' ||
+          info.state === 'soon' ||
+          info.state === 'disabled' ||
+          student.feeStatus === 'Overdue',
+      )
+      .sort((a, b) => rank(a.info.state) - rank(b.info.state));
+  }, [isAdmin, students]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -257,29 +391,159 @@ export function PortalView({
     }
   };
 
+  const generateTempPassword = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    const bytes = new Uint8Array(10);
+    crypto.getRandomValues(bytes);
+    const pwd = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    setStuLoginPassword(pwd);
+  };
+
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stuName.trim() || !stuParentName.trim() || !stuParentEmail.trim()) return;
     setActionBusy(true);
     try {
+      let linkedUid = profile.uid;
+      let issuedLogin: {learnerName: string; email: string; password: string} | null = null;
+
+      if (stuCreateLogin) {
+        const loginEmail = (stuLoginEmail.trim() || stuParentEmail.trim()).toLowerCase();
+        if (!stuLoginPassword || stuLoginPassword.length < 8) {
+          notify('Please enter or generate a password (at least 8 characters).');
+          setActionBusy(false);
+          return;
+        }
+        const created = await createLearnerAuthAccount({
+          email: loginEmail,
+          password: stuLoginPassword,
+          displayName: stuName.trim(),
+        });
+        linkedUid = created.uid;
+        issuedLogin = {
+          learnerName: stuName.trim(),
+          email: created.email,
+          password: stuLoginPassword,
+        };
+      }
+
       await createStudent({
         fullName: stuName,
         gradeLevel: stuGrade,
-        parentUid: profile.uid,
+        parentUid: linkedUid,
         parentName: stuParentName,
         parentEmail: stuParentEmail,
         primaryCourse: stuCourse,
         monthlyFeeDue: Number(stuFee) || 0,
         status: 'Active',
+        paymentDate: stuPaymentDate,
+        expiryDate: stuExpiryDate,
+        paidSubjects: stuPaidSubjects,
+        feeStatus: stuPaymentDate || stuPaidSubjects.length > 0 ? 'Paid' : 'Pending',
         notes: stuNotes,
       });
+
       setStuName('');
       setStuParentName('');
       setStuParentEmail('');
+      setStuPaymentDate('');
+      setStuExpiryDate('');
+      setStuPaidSubjects(['Mathematics']);
       setStuNotes('');
+      setStuLoginEmail('');
+      setStuLoginPassword('');
       setShowStudentForm(false);
+      if (issuedLogin) {
+        setCreatedLoginInfo(issuedLogin);
+      }
       await onRefresh();
-      notify('Learner enrolled successfully.');
+      notify(
+        issuedLogin
+          ? 'Learner enrolled and portal login created.'
+          : 'Learner enrolled successfully.',
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not enroll learner.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRenewStudent30Days = async (student: Student) => {
+    setActionBusy(true);
+    try {
+      const today = todayIso();
+      const baseExpiry =
+        student.expiryDate && student.expiryDate > today ? student.expiryDate : today;
+      await updateStudentBilling(student.id, {
+        paymentDate: today,
+        expiryDate: addDaysIso(baseExpiry, 30),
+        feeStatus: 'Paid',
+        status: 'Active',
+      });
+      await onRefresh();
+      notify(`${student.fullName} renewed for 30 days and set to Active.`);
+    } catch {
+      notify('Could not renew learner billing dates.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveStudentDates = async (studentId: string) => {
+    setActionBusy(true);
+    try {
+      await updateStudentBilling(studentId, {
+        paymentDate: editPayDate,
+        expiryDate: editExpDate,
+        feeStatus: editPayDate ? 'Paid' : 'Pending',
+      });
+      setEditingDatesId(null);
+      await onRefresh();
+      notify('Payment and expiry dates updated.');
+    } catch {
+      notify('Could not save billing dates.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleToggleStudentDisabled = async (student: Student) => {
+    setActionBusy(true);
+    try {
+      const nextStatus = student.status === 'Disabled' ? 'Active' : 'Disabled';
+      await updateStudentStatus(student.id, nextStatus);
+      await onRefresh();
+      notify(
+        nextStatus === 'Disabled'
+          ? `${student.fullName} disabled due to unpaid tuition.`
+          : `${student.fullName} re-enabled and granted access.`,
+      );
+    } catch {
+      notify('Could not update learner status.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleInviteAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminName.trim() || !adminEmail.trim()) return;
+    setActionBusy(true);
+    try {
+      await createAdminInvite({
+        fullName: adminName,
+        email: adminEmail,
+        phone: adminPhone,
+      });
+      setAdminName('');
+      setAdminEmail('');
+      setAdminPhone('');
+      setShowAdminForm(false);
+      await onRefresh();
+      notify('Co-admin added. They will get admin access once they sign in with that Google email.');
+    } catch {
+      notify('Could not add co-admin. Please check the email and try again.');
     } finally {
       setActionBusy(false);
     }
@@ -470,15 +734,140 @@ export function PortalView({
     }
   };
 
+  const toggleSubjectInList = (list: string[], subject: string): string[] => {
+    const exists = list.some((s) => s.toLowerCase() === subject.toLowerCase());
+    if (exists) return list.filter((s) => s.toLowerCase() !== subject.toLowerCase());
+    return [...list, subject];
+  };
+
+  const handleSaveStudentSubjects = async (studentId: string) => {
+    setActionBusy(true);
+    try {
+      const feeUpdate = editSyncFee ? editSubjects.length * 100 : undefined;
+      await updateStudentPaidSubjects(studentId, editSubjects, feeUpdate);
+      setEditingSubjectsId(null);
+      await onRefresh();
+      notify(
+        editSubjects.length > 0
+          ? `Paid subjects saved (${editSubjects.join(', ')}).`
+          : 'Cleared paid subjects. Learner cannot enter live classes until a subject is paid.',
+      );
+    } catch {
+      notify('Could not update paid subjects.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveTutorSubjects = async (inviteId: string) => {
+    setActionBusy(true);
+    try {
+      await updateTutorSubjects(inviteId, editTutorSubjects);
+      setEditingTutorSubjectsId(null);
+      await onRefresh();
+      notify('Assigned subjects updated for tutor.');
+    } catch {
+      notify('Could not update tutor assigned subjects.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const openPayForSubject = (subject: string) => {
+    setPayAmount('100');
+    setShowPayForm(true);
+    setActiveTab('fees');
+    notify(`Submit your MTN MoMo / Airtel Money reference (K100) to unlock ${subject}.`);
+  };
+
+  const learnerPaidSubjects = useMemo(() => {
+    if (isStaff) return [];
+    const unique = new Set<string>();
+    students.forEach((s) => {
+      if (s.status !== 'Disabled') {
+        getStudentPaidSubjects(s).forEach((subj) => unique.add(subj));
+      }
+    });
+    return Array.from(unique);
+  }, [isStaff, students]);
+
+  const firstJoinableSession = useMemo(() => {
+    if (isStaff) return sessions[0] || PREVIEW_SESSION;
+    if (isLearnerDisabled) return null;
+    const pool = sessions.length > 0 ? sessions : [PREVIEW_SESSION];
+    return pool.find((sess) => canLearnerAttendSession(sess, students, isStaff)) || null;
+  }, [isStaff, isLearnerDisabled, sessions, students]);
+
+  const generateTutorTempPassword = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    const bytes = new Uint8Array(10);
+    crypto.getRandomValues(bytes);
+    const pwd = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    setTutorLoginPassword(pwd);
+  };
+
+  const getTutorWorkSummary = (tutor: TutorInvite) => {
+    const nameKey = tutor.fullName.trim().toLowerCase();
+    const uidKey = (tutor.linkedUid || '').trim();
+    const tutorSessions = sessions.filter(
+      (s) =>
+        (uidKey && s.createdByUid === uidKey) ||
+        s.tutorName.trim().toLowerCase() === nameKey,
+    );
+    const tutorResources = resources.filter(
+      (r) =>
+        (uidKey && r.authorUid === uidKey) ||
+        r.authorName.trim().toLowerCase() === nameKey,
+    );
+    const tutorAssessments = assessments.filter((a) => uidKey && a.authorUid === uidKey);
+    const tutorAttendance = attendance.filter((att) => uidKey && att.recordedByUid === uidKey);
+    return {
+      sessions: tutorSessions,
+      resources: tutorResources,
+      assessments: tutorAssessments,
+      attendance: tutorAttendance,
+    };
+  };
+
   const handleInviteTutor = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tutorName.trim() || !tutorEmail.trim()) return;
     setActionBusy(true);
+    const chosenSubjects =
+      tutorAssignedSubjects.length > 0
+        ? tutorAssignedSubjects
+        : parseSubjectsCsv(tutorSubject);
+    const subjectSummary = chosenSubjects.join(', ') || tutorSubject.trim() || 'General Tuition';
     try {
+      let linkedUid: string | undefined;
+      let issuedLogin: {tutorName: string; email: string; password: string; subjects: string} | null = null;
+
+      if (tutorCreateLogin) {
+        if (!tutorLoginPassword || tutorLoginPassword.length < 8) {
+          notify('Please enter or generate a tutor password (at least 8 characters).');
+          setActionBusy(false);
+          return;
+        }
+        const created = await createLearnerAuthAccount({
+          email: tutorEmail.trim().toLowerCase(),
+          password: tutorLoginPassword,
+          displayName: tutorName.trim(),
+        });
+        linkedUid = created.uid;
+        issuedLogin = {
+          tutorName: tutorName.trim(),
+          email: created.email,
+          password: tutorLoginPassword,
+          subjects: subjectSummary,
+        };
+      }
+
       await createTutorInvite({
         fullName: tutorName,
         email: tutorEmail,
-        subjectArea: tutorSubject,
+        subjectArea: subjectSummary,
+        assignedSubjects: chosenSubjects,
+        linkedUid,
         phone: tutorPhone,
       });
       if (tutorPublishPublic) {
@@ -488,7 +877,7 @@ export function PortalView({
           fullName: tutorName,
           roleTitle: tutorRoleTitle || 'Subject Tutor',
           credentials: tutorCredentials,
-          subjects: tutorSubject,
+          subjects: subjectSummary,
           bio: tutorBio,
           photoUrl: tutorPhotoUrl,
           isPublic: true,
@@ -500,15 +889,22 @@ export function PortalView({
       setTutorCredentials('');
       setTutorBio('');
       setTutorPhotoUrl('');
+      setTutorLoginPassword('');
+      setTutorAssignedSubjects(['Mathematics']);
       setShowTutorForm(false);
+      if (issuedLogin) {
+        setCreatedTutorLoginInfo(issuedLogin);
+      }
       await onRefresh();
       notify(
-        tutorPublishPublic
-          ? 'Tutor login granted and published to the public website.'
-          : 'Tutor login access added. They can now sign in with Google.',
+        issuedLogin
+          ? 'Tutor account, password login, and assigned subjects created.'
+          : tutorPublishPublic
+            ? 'Tutor login granted, subjects assigned, and published to the website.'
+            : 'Tutor login access added with assigned subjects.',
       );
-    } catch {
-      notify('Could not save tutor record. Please check the email and try again.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not save tutor record. Please check the email and try again.');
     } finally {
       setActionBusy(false);
     }
@@ -535,7 +931,7 @@ export function PortalView({
   };
 
   const currentTabLabel = visibleNav.find((n) => n.id === activeTab)?.label || 'Overview';
-  const roleLabel = isAdmin ? 'Founder / Director' : isStaff ? 'Tutor' : 'Parent / Student';
+  const roleLabel = isAdmin ? 'Director / Admin' : isStaff ? 'Tutor' : 'Parent / Student';
 
   return (
     <div className="min-h-screen bg-[#F9F9F7] flex">
@@ -572,6 +968,9 @@ export function PortalView({
                 <Icon className="w-4 h-4 shrink-0" />
                 {label}
               </span>
+              {id === 'overview' && isAdmin && billingReminders.length > 0 && (
+                <span className="font-mono text-xs tabular-nums text-[#B42318]">{billingReminders.length}</span>
+              )}
               {id === 'inquiries' && newInquiryCount > 0 && (
                 <span className="font-mono text-xs tabular-nums text-[#0F4C3A]">{newInquiryCount}</span>
               )}
@@ -621,11 +1020,20 @@ export function PortalView({
 
           <button
             type="button"
-            onClick={() => onOpenClassroom(sessions[0] || PREVIEW_SESSION)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            disabled={!firstJoinableSession}
+            onClick={() => firstJoinableSession && onOpenClassroom(firstJoinableSession)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              !firstJoinableSession
+                ? 'bg-[#E2E5DE] text-[#52605A] cursor-not-allowed'
+                : 'bg-[#0F4C3A] text-white hover:bg-[#0B3A2C] cursor-pointer'
+            }`}
           >
-            <Video className="w-3.5 h-3.5" />
-            Enter Classroom
+            {firstJoinableSession ? <Video className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+            {isLearnerDisabled
+              ? 'Classroom Paused'
+              : !firstJoinableSession
+                ? 'No Paid Class'
+                : 'Enter Classroom'}
           </button>
         </header>
 
@@ -649,6 +1057,39 @@ export function PortalView({
           {toast && (
             <div className="bg-[#E8F0ED] border border-[#0F4C3A]/20 text-[#0F4C3A] text-sm font-medium px-4 py-2.5 rounded-md">
               {toast}
+            </div>
+          )}
+
+          {isLearnerDisabled && (
+            <div className="bg-[#FEF3F2] border border-[#B42318]/30 rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h2 className="font-serif text-base font-semibold text-[#B42318] flex items-center gap-2">
+                  <Ban className="w-4 h-4 shrink-0" />
+                  Account Paused — Tuition Renewal Required
+                </h2>
+                <p className="text-sm text-[#13201B]">
+                  Your Live Classroom access is temporarily paused because monthly tuition ({formatCurrency(100)} per subject) is unpaid or expired. Pay via MTN MoMo or Airtel Money to <span className="font-mono font-semibold">{CENTER_CONTACT.phoneDisplay}</span> and submit your reference to restore access.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('fees')}
+                  className="px-3.5 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] cursor-pointer whitespace-nowrap"
+                >
+                  Fees &amp; MoMo
+                </button>
+                <a
+                  href={buildWhatsAppUrl(
+                    `Hello ${CENTER_CONTACT.founderFullName}, I would like to renew tuition and re-enable access for ${students.map((s) => s.fullName).join(', ')} at KingsBridge Tuition Center.`,
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-2 text-xs font-semibold border border-[#0F4C3A] text-[#0F4C3A] bg-white rounded-md hover:bg-[#E8F0ED] whitespace-nowrap"
+                >
+                  WhatsApp Admin
+                </a>
+              </div>
             </div>
           )}
 
@@ -695,6 +1136,147 @@ export function PortalView({
                 </div>
               </div>
 
+              {!isAdmin && isStaff && (
+                <div className="bg-white border border-[#E2E5DE] rounded-lg px-5 py-4 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-[#52605A] mr-1">Your Assigned Subjects:</span>
+                  {myAssignedSubjects.length === 0 ? (
+                    <span className="text-xs text-[#52605A]">No specific subjects assigned yet. Contact admin to assign your subjects.</span>
+                  ) : (
+                    myAssignedSubjects.map((subj) => (
+                      <span
+                        key={subj}
+                        className="px-2.5 py-1 text-xs font-semibold bg-[#E8F0ED] text-[#0F4C3A] border border-[#0F4C3A]/15 rounded"
+                      >
+                        {subj}
+                      </span>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {!isStaff && (
+                <div className="bg-white border border-[#E2E5DE] rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-[#52605A] mr-1">Your Paid Subjects:</span>
+                    {learnerPaidSubjects.length === 0 ? (
+                      <span className="text-xs text-[#9C7125]">No active paid subjects yet ({formatCurrency(100)}/subject/month).</span>
+                    ) : (
+                      learnerPaidSubjects.map((subj) => (
+                        <span
+                          key={subj}
+                          className="px-2.5 py-1 text-xs font-semibold bg-[#E8F0ED] text-[#0F4C3A] border border-[#0F4C3A]/15 rounded"
+                        >
+                          {subj}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openPayForSubject('additional subject')}
+                    className="text-xs font-semibold text-[#0F4C3A] underline underline-offset-4 cursor-pointer whitespace-nowrap"
+                  >
+                    Pay / Add Subject
+                  </button>
+                </div>
+              )}
+
+              {isAdmin && students.length > 0 && (
+                <section className="bg-white border border-[#E2E5DE] rounded-lg p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-serif text-lg font-semibold text-[#13201B] flex items-center gap-2">
+                        {billingReminders.length > 0 ? (
+                          <AlertTriangle className="w-4 h-4 text-[#B42318]" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4 text-[#0F4C3A]" />
+                        )}
+                        Payment Expiry &amp; Overdue Reminders
+                      </h2>
+                      <p className="text-xs text-[#52605A] mt-0.5">
+                        Tracks learners whose tuition has expired, expires within 5 days, is overdue, or is currently disabled.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('students')}
+                      className="text-xs font-semibold text-[#0F4C3A] underline underline-offset-4 cursor-pointer"
+                    >
+                      Manage Students
+                    </button>
+                  </div>
+
+                  {billingReminders.length === 0 ? (
+                    <p className="text-sm text-[#0F4C3A] bg-[#E8F0ED] border border-[#0F4C3A]/15 rounded-md px-4 py-3">
+                      All active learners are paid up and not expiring within the next 5 days.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#E2E5DE]">
+                      {billingReminders.map(({student: s, info}) => {
+                        const badgeClass =
+                          info.state === 'expired' || info.state === 'disabled'
+                            ? 'text-[#B42318] bg-[#FEF3F2] border-[#B42318]/20'
+                            : 'text-[#9C7125] bg-[#FDF8EE] border-[#9C7125]/25';
+                        const reminderMsg = `Hello ${s.parentName}, friendly reminder from KingsBridge Tuition Center (Monze): Monthly tuition (${formatCurrency(s.monthlyFeeDue)}) for ${s.fullName} (${s.primaryCourse}) is ${
+                          info.state === 'expired'
+                            ? `expired (${s.expiryDate || 'overdue'})`
+                            : info.state === 'disabled'
+                              ? 'paused pending renewal'
+                              : `expiring on ${s.expiryDate}`
+                        }. Pay via MTN MoMo / Airtel Money to ${CENTER_CONTACT.phoneDisplay} to keep classes active.`;
+                        return (
+                          <div key={s.id} className="py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-semibold text-[#13201B]">{s.fullName}</span>
+                                <span className={`px-2 py-0.5 text-[11px] font-semibold border rounded ${badgeClass}`}>
+                                  {info.label}
+                                </span>
+                              </div>
+                              <p className="text-xs text-[#52605A]">
+                                {s.primaryCourse} · Parent: {s.parentName}
+                                {s.paymentDate ? ` · Paid: ${s.paymentDate}` : ''}
+                                {s.expiryDate ? ` · Expires: ${s.expiryDate}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => void handleRenewStudent30Days(s)}
+                                className="px-2.5 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                              >
+                                Renew +30d
+                              </button>
+                              <a
+                                href={`https://wa.me/?text=${encodeURIComponent(reminderMsg)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1.5 text-xs font-medium border border-[#0F4C3A] text-[#0F4C3A] rounded hover:bg-[#E8F0ED] whitespace-nowrap"
+                              >
+                                WhatsApp Remind
+                              </a>
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => void handleToggleStudentDisabled(s)}
+                                className={`px-2.5 py-1.5 text-xs font-medium border rounded cursor-pointer whitespace-nowrap ${
+                                  s.status === 'Disabled'
+                                    ? 'border-[#0F4C3A] text-[#0F4C3A] hover:bg-[#E8F0ED]'
+                                    : 'border-[#B42318]/40 text-[#B42318] hover:bg-[#FEF3F2]'
+                                }`}
+                              >
+                                {s.status === 'Disabled' ? 'Enable' : 'Disable'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
+
               <div className="grid lg:grid-cols-12 gap-6">
                 <section className="lg:col-span-7 bg-white border border-[#E2E5DE] rounded-lg p-6 space-y-4">
                   <div className="flex items-center justify-between">
@@ -710,33 +1292,70 @@ export function PortalView({
                   {sessions.length === 0 ? (
                     <div className="py-6 text-sm text-[#52605A] flex items-center justify-between gap-4">
                       <span>No sessions scheduled yet. Launch the instant classroom room to test it live.</span>
-                      <button
-                        type="button"
-                        onClick={() => onOpenClassroom(PREVIEW_SESSION)}
-                        className="text-xs font-semibold text-[#0F4C3A] underline whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        Open Room
-                      </button>
+                      {firstJoinableSession ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenClassroom(firstJoinableSession)}
+                          className="text-xs font-semibold text-[#0F4C3A] underline whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Open Room
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openPayForSubject(PREVIEW_SESSION.subject)}
+                          className="text-xs font-semibold text-[#9C7125] underline whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Pay K100
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="divide-y divide-[#E2E5DE]">
-                      {sessions.slice(0, 5).map((sess) => (
-                        <div key={sess.id} className="py-3.5 flex items-center justify-between gap-4">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[#13201B] truncate">{sess.courseTitle}</p>
-                            <p className="text-xs text-[#52605A]">
-                              {sess.dateLabel} · {sess.startTime}–{sess.endTime} · {sess.mode} · {sess.status}
-                            </p>
+                      {sessions.slice(0, 5).map((sess) => {
+                        const allowed = canLearnerAttendSession(sess, students, isStaff);
+                        const assignedToTutor = isTutorAssignedToSession(sess, myAssignedSubjects, isAdmin);
+                        return (
+                          <div key={sess.id} className="py-3.5 flex items-center justify-between gap-4">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-semibold text-[#13201B] truncate">{sess.courseTitle}</p>
+                                {!isAdmin && isStaff && myAssignedSubjects.length > 0 && assignedToTutor && (
+                                  <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#E8F0ED] text-[#0F4C3A] rounded shrink-0">
+                                    Assigned
+                                  </span>
+                                )}
+                                {!isStaff && !allowed && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold bg-[#FDF8EE] text-[#9C7125] border border-[#9C7125]/25 rounded shrink-0">
+                                    <Lock className="w-2.5 h-2.5" />
+                                    Not Paid
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-[#52605A]">
+                                {sess.dateLabel} · {sess.startTime}–{sess.endTime} · {sess.mode} · {sess.status}
+                              </p>
+                            </div>
+                            {isStaff || allowed ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenClassroom(sess)}
+                                className="px-3 py-1.5 text-xs font-semibold border border-[#0F4C3A] text-[#0F4C3A] hover:bg-[#E8F0ED] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                Join
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openPayForSubject(sess.subject)}
+                                className="px-3 py-1.5 text-xs font-semibold border border-[#9C7125]/40 text-[#9C7125] bg-[#FDF8EE] hover:bg-[#F9EEDB] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                {isLearnerDisabled ? 'Paused' : 'Pay K100'}
+                              </button>
+                            )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onOpenClassroom(sess)}
-                            className="px-3 py-1.5 text-xs font-semibold border border-[#0F4C3A] text-[#0F4C3A] rounded hover:bg-[#E8F0ED] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            Join
-                          </button>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </section>
@@ -885,42 +1504,84 @@ export function PortalView({
                 <div className="space-y-1">
                   <h2 className="font-serif text-xl font-semibold text-[#13201B]">Online Classroom Rooms</h2>
                   <p className="text-sm text-[#52605A]">
-                    Select a scheduled class to launch the shared whiteboard, real-time class chat, embedded Jitsi video, and ECZ handouts.
+                    {isStaff
+                      ? 'Select a scheduled class to launch the shared whiteboard, real-time class chat, embedded Jitsi video, and ECZ handouts.'
+                      : 'You can enter live classrooms for the subjects you have paid for (K100/subject/month). Other subjects stay locked until payment is verified.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenClassroom(PREVIEW_SESSION)}
-                  className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Open Instant Room
-                </button>
+                {isStaff && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenClassroom(PREVIEW_SESSION)}
+                    className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Open Instant Room
+                  </button>
+                )}
               </div>
 
               <div className="grid md:grid-cols-2 gap-4">
-                {(sessions.length > 0 ? sessions : [PREVIEW_SESSION]).map((sess) => (
-                  <div key={sess.id} className="bg-white border border-[#E2E5DE] rounded-lg p-5 space-y-4">
-                    <div className="space-y-1">
-                      <p className="text-xs text-[#52605A]">
-                        {sess.subject} · {sess.mode} · {sess.meetingProvider} · {sess.status}
-                      </p>
-                      <h3 className="font-serif text-lg font-semibold text-[#13201B]">{sess.courseTitle}</h3>
-                      <p className="text-xs text-[#52605A]">
-                        {sess.tutorName} · {sess.dateLabel} ({sess.startTime}–{sess.endTime} CAT)
-                      </p>
+                {(sessions.length > 0 ? sessions : [PREVIEW_SESSION]).map((sess) => {
+                  const allowed = canLearnerAttendSession(sess, students, isStaff);
+                  const assignedToTutor = isTutorAssignedToSession(sess, myAssignedSubjects, isAdmin);
+                  return (
+                    <div
+                      key={sess.id}
+                      className={`bg-white border rounded-lg p-5 space-y-4 ${
+                        !isStaff && !allowed ? 'border-[#E2E5DE] bg-[#F9F9F7]/70' : 'border-[#E2E5DE]'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs text-[#52605A]">
+                            {sess.subject} · {sess.mode} · {sess.meetingProvider} · {sess.status}
+                          </p>
+                          {!isAdmin && isStaff && myAssignedSubjects.length > 0 && assignedToTutor && (
+                            <span className="px-2 py-0.5 text-[11px] font-semibold bg-[#E8F0ED] text-[#0F4C3A] rounded">
+                              Assigned Subject
+                            </span>
+                          )}
+                          {!isStaff && (
+                            allowed ? (
+                              <span className="px-2 py-0.5 text-[11px] font-semibold bg-[#E8F0ED] text-[#0F4C3A] rounded">
+                                Paid &amp; Unlocked
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-[#FDF8EE] text-[#9C7125] border border-[#9C7125]/25 rounded">
+                                <Lock className="w-3 h-3" />
+                                Not Paid
+                              </span>
+                            )
+                          )}
+                        </div>
+                        <h3 className="font-serif text-lg font-semibold text-[#13201B]">{sess.courseTitle}</h3>
+                        <p className="text-xs text-[#52605A]">
+                          {sess.tutorName} · {sess.dateLabel} ({sess.startTime}–{sess.endTime} CAT)
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between pt-3 border-t border-[#E2E5DE]">
+                        <span className="font-mono text-xs text-[#52605A]">Room: {sess.roomId}</span>
+                        {isStaff || allowed ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenClassroom(sess)}
+                            className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] cursor-pointer"
+                          >
+                            Launch Classroom
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openPayForSubject(sess.subject)}
+                            className="px-4 py-2 text-xs font-semibold border border-[#9C7125]/40 text-[#9C7125] bg-[#FDF8EE] rounded-md hover:bg-[#F9EEDB] cursor-pointer"
+                          >
+                            Pay K100 to Unlock
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between pt-3 border-t border-[#E2E5DE]">
-                      <span className="font-mono text-xs text-[#52605A]">Room: {sess.roomId}</span>
-                      <button
-                        type="button"
-                        onClick={() => onOpenClassroom(sess)}
-                        className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] cursor-pointer"
-                      >
-                        Launch Classroom
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -966,6 +1627,56 @@ export function PortalView({
                 )}
               </div>
 
+              {createdLoginInfo && isAdmin && (
+                <div className="bg-[#E8F0ED] border border-[#0F4C3A]/30 rounded-lg p-5 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-serif text-base font-semibold text-[#13201B]">
+                        Portal Login Created for {createdLoginInfo.learnerName}
+                      </h3>
+                      <p className="text-xs text-[#52605A]">
+                        Share these credentials now—for security, the password is not saved anywhere after you close this box.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCreatedLoginInfo(null)}
+                      className="text-xs font-medium text-[#52605A] hover:text-[#13201B] cursor-pointer"
+                    >
+                      Hide &amp; Clear
+                    </button>
+                  </div>
+                  <div className="bg-white border border-[#E2E5DE] rounded-md px-4 py-3 text-xs space-y-1 font-mono text-[#13201B]">
+                    <p><span className="text-[#52605A]">Email:</span> {createdLoginInfo.email}</p>
+                    <p><span className="text-[#52605A]">Temporary Password:</span> {createdLoginInfo.password}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(
+                        `KingsBridge Tuition Center Portal Login for ${createdLoginInfo.learnerName}\nWebsite: ${window.location.origin}\nEmail: ${createdLoginInfo.email}\nPassword: ${createdLoginInfo.password}\n\nTap Sign In / Portal and enter your email and password.`,
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C]"
+                    >
+                      Send Login on WhatsApp
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(
+                          `Email: ${createdLoginInfo.email}\nPassword: ${createdLoginInfo.password}`,
+                        );
+                        notify('Login details copied.');
+                      }}
+                      className="px-3.5 py-2 text-xs font-medium border border-[#E2E5DE] bg-white text-[#13201B] rounded-md hover:bg-[#F9F9F7] cursor-pointer"
+                    >
+                      Copy Details
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {showStudentForm && isAdmin && (
                 <form onSubmit={handleCreateStudent} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-3 gap-4">
                   <input required value={stuName} onChange={(e) => setStuName(e.target.value)} placeholder="Learner full name" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
@@ -978,10 +1689,122 @@ export function PortalView({
                   <input required value={stuParentName} onChange={(e) => setStuParentName(e.target.value)} placeholder="Parent / Guardian name" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <input required type="email" value={stuParentEmail} onChange={(e) => setStuParentEmail(e.target.value)} placeholder="Parent email" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <input type="number" min={0} value={stuFee} onChange={(e) => setStuFee(e.target.value)} placeholder="Monthly fee (ZMW / K)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input value={stuNotes} onChange={(e) => setStuNotes(e.target.value)} placeholder="Learning notes (optional)" className="sm:col-span-2 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <div className="flex items-center gap-2 justify-end">
+                  <label className="space-y-1 text-xs text-[#52605A]">
+                    <span className="block font-medium">Payment Date (optional)</span>
+                    <input
+                      type="date"
+                      value={stuPaymentDate}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setStuPaymentDate(val);
+                        if (val && !stuExpiryDate) {
+                          setStuExpiryDate(addDaysIso(val, 30));
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-sm text-[#13201B] border border-[#E2E5DE] rounded-md bg-white"
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs text-[#52605A]">
+                    <span className="block font-medium">Expiry Date (optional)</span>
+                    <input
+                      type="date"
+                      value={stuExpiryDate}
+                      onChange={(e) => setStuExpiryDate(e.target.value)}
+                      className="w-full px-3 py-2 text-sm text-[#13201B] border border-[#E2E5DE] rounded-md bg-white"
+                    />
+                  </label>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const base = stuPaymentDate || todayIso();
+                        setStuPaymentDate(base);
+                        setStuExpiryDate(addDaysIso(base, 30));
+                      }}
+                      className="w-full px-3 py-2 text-xs font-medium border border-[#0F4C3A] text-[#0F4C3A] rounded-md hover:bg-[#E8F0ED] cursor-pointer"
+                    >
+                      Set Paid Today (+30 Days)
+                    </button>
+                  </div>
+                  <div className="sm:col-span-3 space-y-2 border-t border-[#E2E5DE] pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#13201B]">
+                        Paid Subjects (learner can ONLY attend subjects checked below)
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setStuFee(String(stuPaidSubjects.length * 100))}
+                        className="text-xs font-semibold text-[#0F4C3A] underline underline-offset-4 cursor-pointer"
+                      >
+                        Apply {formatCurrency(stuPaidSubjects.length * 100)}/mo fee ({stuPaidSubjects.length} × K100)
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {AVAILABLE_SUBJECTS.map((subj) => {
+                        const selected = stuPaidSubjects.includes(subj);
+                        return (
+                          <button
+                            key={subj}
+                            type="button"
+                            onClick={() => setStuPaidSubjects((prev) => toggleSubjectInList(prev, subj))}
+                            className={`px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors ${
+                              selected
+                                ? 'bg-[#0F4C3A] text-white border-[#0F4C3A]'
+                                : 'bg-white text-[#52605A] border-[#E2E5DE] hover:border-[#0F4C3A]'
+                            }`}
+                          >
+                            {selected ? '✓ ' : ''}{subj}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <input value={stuNotes} onChange={(e) => setStuNotes(e.target.value)} placeholder="Learning notes (optional)" className="sm:col-span-3 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+
+                  <div className="sm:col-span-3 border-t border-[#E2E5DE] pt-4 space-y-3">
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#13201B] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={stuCreateLogin}
+                        onChange={(e) => setStuCreateLogin(e.target.checked)}
+                        className="accent-[#0F4C3A]"
+                      />
+                      Create learner portal login (Email &amp; Password)
+                    </label>
+                    {stuCreateLogin && (
+                      <div className="grid sm:grid-cols-3 gap-3">
+                        <input
+                          type="email"
+                          value={stuLoginEmail}
+                          onChange={(e) => setStuLoginEmail(e.target.value)}
+                          placeholder="Learner email (defaults to parent email)"
+                          className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md"
+                        />
+                        <input
+                          type="text"
+                          value={stuLoginPassword}
+                          onChange={(e) => setStuLoginPassword(e.target.value)}
+                          placeholder="Temporary password (min 8 chars)"
+                          minLength={8}
+                          required={stuCreateLogin}
+                          className="px-3 py-2 text-sm font-mono border border-[#E2E5DE] rounded-md"
+                        />
+                        <button
+                          type="button"
+                          onClick={generateTempPassword}
+                          className="px-3 py-2 text-xs font-medium border border-[#0F4C3A] text-[#0F4C3A] rounded-md hover:bg-[#E8F0ED] cursor-pointer"
+                        >
+                          Generate Password
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="sm:col-span-3 flex items-center gap-2 justify-end">
                     <button type="button" onClick={() => setShowStudentForm(false)} className="px-3 py-2 text-xs font-medium text-[#52605A] cursor-pointer">Cancel</button>
-                    <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer">Save Learner</button>
+                    <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer">
+                      {actionBusy ? 'Saving...' : stuCreateLogin ? 'Enroll & Create Login' : 'Save Learner'}
+                    </button>
                   </div>
                 </form>
               )}
@@ -991,11 +1814,10 @@ export function PortalView({
                   <thead className="bg-[#F9F9F7] border-b border-[#E2E5DE] text-xs font-medium text-[#52605A]">
                     <tr>
                       <th className="px-4 py-3">Learner</th>
-                      <th className="px-4 py-3">Grade</th>
-                      <th className="px-4 py-3">Course</th>
+                      <th className="px-4 py-3">Grade / Course</th>
                       <th className="px-4 py-3">Parent</th>
-                      <th className="px-4 py-3 text-right">Attendance</th>
                       <th className="px-4 py-3 text-right">Fee</th>
+                      <th className="px-4 py-3">Payment / Expiry Dates</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
@@ -1003,67 +1825,281 @@ export function PortalView({
                   <tbody className="divide-y divide-[#E2E5DE]">
                     {filteredStudents.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="px-4 py-8 text-center text-[#52605A]">
+                        <td colSpan={7} className="px-4 py-8 text-center text-[#52605A]">
                           No learner records found.
                         </td>
                       </tr>
                     ) : (
-                      filteredStudents.map((s) => (
-                        <tr key={s.id} className="hover:bg-[#F9F9F7]">
-                          <td className="px-4 py-3 font-medium text-[#13201B] whitespace-nowrap">{s.fullName}</td>
-                          <td className="px-4 py-3 text-[#52605A] whitespace-nowrap">{s.gradeLevel}</td>
-                          <td className="px-4 py-3 text-[#13201B]">{s.primaryCourse}</td>
-                          <td className="px-4 py-3 text-[#52605A]">{s.parentName}</td>
-                          <td className="px-4 py-3 text-right font-mono tabular-nums">{s.attendanceRate}%</td>
-                          <td className="px-4 py-3 text-right font-mono tabular-nums">{formatCurrency(s.monthlyFeeDue)}</td>
-                          <td className="px-4 py-3">
-                            {isAdmin ? (
-                              <select
-                                value={s.feeStatus}
-                                onChange={async (e) => {
-                                  await updateStudentFeeStatus(s.id, e.target.value as FeeStatus);
-                                  await onRefresh();
-                                  notify('Fee status updated.');
-                                }}
-                                className="text-xs border border-[#E2E5DE] rounded px-2 py-1 bg-white"
-                              >
-                                <option value="Paid">Paid</option>
-                                <option value="Pending">Pending</option>
-                                <option value="Overdue">Overdue</option>
-                              </select>
-                            ) : (
-                              <span className="text-xs font-medium text-[#13201B]">{s.feeStatus}</span>
+                      filteredStudents.map((s) => {
+                        const info = getExpiryInfo(s);
+                        const isEditingDates = editingDatesId === s.id;
+                        const isEditingSubjects = editingSubjectsId === s.id;
+                        const paidList = getStudentPaidSubjects(s);
+                        const statusBadge =
+                          info.state === 'disabled' || info.state === 'expired'
+                            ? 'text-[#B42318] bg-[#FEF3F2] border-[#B42318]/20'
+                            : info.state === 'soon'
+                              ? 'text-[#9C7125] bg-[#FDF8EE] border-[#9C7125]/25'
+                              : info.state === 'active'
+                                ? 'text-[#0F4C3A] bg-[#E8F0ED] border-[#0F4C3A]/15'
+                                : 'text-[#52605A] bg-[#F9F9F7] border-[#E2E5DE]';
+                        return (
+                          <React.Fragment key={s.id}>
+                            <tr className={`hover:bg-[#F9F9F7] ${s.status === 'Disabled' ? 'bg-[#FEF3F2]/40' : ''}`}>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <div className="font-medium text-[#13201B]">{s.fullName}</div>
+                                <div className="text-[11px] font-mono text-[#52605A]">{s.attendanceRate}% attendance</div>
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="text-xs font-medium text-[#13201B]">{s.primaryCourse}</div>
+                                <div className="text-[11px] text-[#52605A] mb-1">{s.gradeLevel}</div>
+                                <div className="flex flex-wrap gap-1">
+                                  {paidList.length === 0 ? (
+                                    <span className="px-1.5 py-0.5 text-[10px] font-medium bg-[#FDF8EE] text-[#9C7125] border border-[#9C7125]/25 rounded">
+                                      No paid subjects
+                                    </span>
+                                  ) : (
+                                    paidList.map((subj) => (
+                                      <span
+                                        key={subj}
+                                        className="px-1.5 py-0.5 text-[10px] font-medium bg-[#E8F0ED] text-[#0F4C3A] rounded"
+                                      >
+                                        {subj}
+                                      </span>
+                                    ))
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 text-xs text-[#52605A]">{s.parentName}</td>
+                              <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">{formatCurrency(s.monthlyFeeDue)}</td>
+                              <td className="px-4 py-3 text-xs whitespace-nowrap">
+                                <div className="space-y-0.5">
+                                  <div className="text-[#52605A] font-mono">
+                                    Paid: <span className="text-[#13201B]">{s.paymentDate || '—'}</span>
+                                  </div>
+                                  <div className="text-[#52605A] font-mono">
+                                    Exp: <span className="text-[#13201B]">{s.expiryDate || '—'}</span>
+                                  </div>
+                                  <span className={`inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-semibold border rounded ${statusBadge}`}>
+                                    {info.label}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="space-y-1.5">
+                                  {isAdmin ? (
+                                    <select
+                                      value={s.feeStatus}
+                                      onChange={async (e) => {
+                                        await updateStudentFeeStatus(s.id, e.target.value as FeeStatus);
+                                        await onRefresh();
+                                        notify('Fee status updated.');
+                                      }}
+                                      className="text-xs border border-[#E2E5DE] rounded px-2 py-1 bg-white block"
+                                    >
+                                      <option value="Paid">Paid</option>
+                                      <option value="Pending">Pending</option>
+                                      <option value="Overdue">Overdue</option>
+                                    </select>
+                                  ) : (
+                                    <span className="text-xs font-medium text-[#13201B] block">{s.feeStatus}</span>
+                                  )}
+                                  <span className={`text-[11px] font-medium block ${s.status === 'Disabled' ? 'text-[#B42318]' : 'text-[#52605A]'}`}>
+                                    {s.status}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  {isAdmin && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={actionBusy}
+                                        onClick={() => void handleRenewStudent30Days(s)}
+                                        className="px-2 py-1 text-[11px] font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C] cursor-pointer whitespace-nowrap"
+                                      >
+                                        +30d
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (isEditingSubjects) {
+                                            setEditingSubjectsId(null);
+                                          } else {
+                                            setEditingDatesId(null);
+                                            setEditingSubjectsId(s.id);
+                                            setEditSubjects(getStudentPaidSubjects(s));
+                                            setEditSyncFee(true);
+                                          }
+                                        }}
+                                        className="px-2 py-1 text-[11px] font-medium border border-[#0F4C3A]/35 text-[#0F4C3A] rounded hover:bg-[#E8F0ED] cursor-pointer whitespace-nowrap"
+                                      >
+                                        Subjects
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (isEditingDates) {
+                                            setEditingDatesId(null);
+                                          } else {
+                                            setEditingSubjectsId(null);
+                                            setEditingDatesId(s.id);
+                                            setEditPayDate(s.paymentDate || todayIso());
+                                            setEditExpDate(s.expiryDate || addDaysIso(todayIso(), 30));
+                                          }
+                                        }}
+                                        className="px-2 py-1 text-[11px] font-medium border border-[#E2E5DE] text-[#13201B] rounded hover:bg-[#F1F2EE] cursor-pointer whitespace-nowrap"
+                                      >
+                                        Dates
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={actionBusy}
+                                        onClick={() => void handleToggleStudentDisabled(s)}
+                                        className={`px-2 py-1 text-[11px] font-medium border rounded cursor-pointer whitespace-nowrap ${
+                                          s.status === 'Disabled'
+                                            ? 'border-[#0F4C3A] text-[#0F4C3A] hover:bg-[#E8F0ED]'
+                                            : 'border-[#B42318]/40 text-[#B42318] hover:bg-[#FEF3F2]'
+                                        }`}
+                                      >
+                                        {s.status === 'Disabled' ? 'Enable' : 'Disable'}
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    title="Printable Report Card"
+                                    onClick={() => setReportStudent(s)}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#0F4C3A] hover:underline cursor-pointer whitespace-nowrap px-1"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                    Report
+                                  </button>
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      aria-label={`Remove ${s.fullName}`}
+                                      onClick={async () => {
+                                        await deleteStudentRecord(s.id);
+                                        await onRefresh();
+                                        notify('Learner removed.');
+                                      }}
+                                      className="text-[#52605A] hover:text-[#B42318] p-1 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                            {isEditingSubjects && isAdmin && (
+                              <tr className="bg-[#F9F9F7]">
+                                <td colSpan={7} className="px-4 py-3 space-y-3">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold text-[#13201B]">
+                                      Paid Subjects for {s.fullName} (learner can only attend checked subjects)
+                                    </span>
+                                    <label className="inline-flex items-center gap-1.5 text-xs text-[#52605A] cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={editSyncFee}
+                                        onChange={(e) => setEditSyncFee(e.target.checked)}
+                                        className="accent-[#0F4C3A]"
+                                      />
+                                      Auto-set monthly fee to {formatCurrency(editSubjects.length * 100)} ({editSubjects.length} × K100)
+                                    </label>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {AVAILABLE_SUBJECTS.map((subj) => {
+                                      const selected = editSubjects.some((x) => x.toLowerCase() === subj.toLowerCase());
+                                      return (
+                                        <button
+                                          key={subj}
+                                          type="button"
+                                          onClick={() => setEditSubjects((prev) => toggleSubjectInList(prev, subj))}
+                                          className={`px-2.5 py-1 text-xs font-medium rounded border cursor-pointer ${
+                                            selected
+                                              ? 'bg-[#0F4C3A] text-white border-[#0F4C3A]'
+                                              : 'bg-white text-[#52605A] border-[#E2E5DE] hover:border-[#0F4C3A]'
+                                          }`}
+                                        >
+                                          {selected ? '✓ ' : ''}{subj}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={actionBusy}
+                                      onClick={() => void handleSaveStudentSubjects(s.id)}
+                                      className="px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C] cursor-pointer"
+                                    >
+                                      Save Paid Subjects
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingSubjectsId(null)}
+                                      className="px-2 py-1.5 text-xs text-[#52605A] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
                             )}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                title="Printable Report Card"
-                                onClick={() => setReportStudent(s)}
-                                className="inline-flex items-center gap-1 text-xs font-medium text-[#0F4C3A] hover:underline cursor-pointer whitespace-nowrap"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                                Report
-                              </button>
-                              {isAdmin && (
-                                <button
-                                  type="button"
-                                  aria-label={`Remove ${s.fullName}`}
-                                  onClick={async () => {
-                                    await deleteStudentRecord(s.id);
-                                    await onRefresh();
-                                    notify('Learner removed.');
-                                  }}
-                                  className="text-[#52605A] hover:text-[#B42318] p-1 cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                            {isEditingDates && isAdmin && (
+                              <tr className="bg-[#F9F9F7]">
+                                <td colSpan={7} className="px-4 py-3">
+                                  <div className="flex flex-wrap items-end gap-3">
+                                    <label className="text-xs text-[#52605A] space-y-1">
+                                      <span className="block font-medium">Payment Date</span>
+                                      <input
+                                        type="date"
+                                        value={editPayDate}
+                                        onChange={(e) => setEditPayDate(e.target.value)}
+                                        className="px-2.5 py-1.5 text-xs text-[#13201B] border border-[#E2E5DE] rounded bg-white"
+                                      />
+                                    </label>
+                                    <label className="text-xs text-[#52605A] space-y-1">
+                                      <span className="block font-medium">Expiry Date</span>
+                                      <input
+                                        type="date"
+                                        value={editExpDate}
+                                        onChange={(e) => setEditExpDate(e.target.value)}
+                                        className="px-2.5 py-1.5 text-xs text-[#13201B] border border-[#E2E5DE] rounded bg-white"
+                                      />
+                                    </label>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditExpDate(addDaysIso(editPayDate || todayIso(), 30))}
+                                      className="px-2.5 py-1.5 text-xs font-medium border border-[#0F4C3A] text-[#0F4C3A] rounded bg-white hover:bg-[#E8F0ED] cursor-pointer"
+                                    >
+                                      +30 Days from Payment
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={actionBusy}
+                                      onClick={() => void handleSaveStudentDates(s.id)}
+                                      className="px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C] cursor-pointer"
+                                    >
+                                      Save Dates
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingDatesId(null)}
+                                      className="px-2 py-1.5 text-xs text-[#52605A] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1092,7 +2128,11 @@ export function PortalView({
                 {showSessionForm && isStaff && (
                   <form onSubmit={handleCreateSession} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-3 gap-4">
                     <input required value={sessTitle} onChange={(e) => setSessTitle(e.target.value)} placeholder="Course title" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                    <input value={sessSubject} onChange={(e) => setSessSubject(e.target.value)} placeholder="Subject" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                    <select value={sessSubject} onChange={(e) => setSessSubject(e.target.value)} className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white">
+                      {(!isAdmin && myAssignedSubjects.length > 0 ? myAssignedSubjects : AVAILABLE_SUBJECTS).map((subj) => (
+                        <option key={subj} value={subj}>{subj}</option>
+                      ))}
+                    </select>
                     <input value={sessTutor} onChange={(e) => setSessTutor(e.target.value)} placeholder="Tutor name" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                     <input value={sessDate} onChange={(e) => setSessDate(e.target.value)} placeholder="Day / Date (e.g. Friday)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                     <input value={sessStart} onChange={(e) => setSessStart(e.target.value)} placeholder="Start (16:30)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
@@ -1119,40 +2159,67 @@ export function PortalView({
                   {sessions.length === 0 ? (
                     <p className="p-6 text-sm text-[#52605A]">No sessions scheduled yet.</p>
                   ) : (
-                    sessions.map((sess) => (
-                      <div key={sess.id} className="p-4 flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <p className="text-sm font-semibold text-[#13201B]">{sess.courseTitle}</p>
-                          <p className="text-xs text-[#52605A]">
-                            {sess.dateLabel} · {sess.startTime}–{sess.endTime} CAT · {sess.tutorName} · {sess.mode} · {sess.meetingProvider}
-                          </p>
+                    sessions.map((sess) => {
+                      const allowed = canLearnerAttendSession(sess, students, isStaff);
+                      const assignedToTutor = isTutorAssignedToSession(sess, myAssignedSubjects, isAdmin);
+                      return (
+                        <div key={sess.id} className="p-4 flex flex-wrap items-center justify-between gap-4">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-semibold text-[#13201B]">{sess.courseTitle}</p>
+                              {!isAdmin && isStaff && myAssignedSubjects.length > 0 && assignedToTutor && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#E8F0ED] text-[#0F4C3A] rounded">
+                                  Assigned
+                                </span>
+                              )}
+                              {!isStaff && !allowed && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold bg-[#FDF8EE] text-[#9C7125] border border-[#9C7125]/25 rounded">
+                                  <Lock className="w-2.5 h-2.5" />
+                                  Not Paid
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#52605A]">
+                              {sess.subject} · {sess.dateLabel} · {sess.startTime}–{sess.endTime} CAT · {sess.tutorName} · {sess.mode} · {sess.meetingProvider}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {isStaff && (
+                              <select
+                                value={sess.status}
+                                onChange={async (e) => {
+                                  await updateSessionStatus(sess.id, e.target.value as SessionStatus);
+                                  await onRefresh();
+                                }}
+                                className="text-xs border border-[#E2E5DE] rounded px-2 py-1.5 bg-white"
+                              >
+                                <option value="Scheduled">Scheduled</option>
+                                <option value="Live">Live</option>
+                                <option value="Completed">Completed</option>
+                                <option value="Cancelled">Cancelled</option>
+                              </select>
+                            )}
+                            {isStaff || allowed ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenClassroom(sess)}
+                                className="px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded cursor-pointer"
+                              >
+                                Launch Room
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openPayForSubject(sess.subject)}
+                                className="px-3 py-1.5 text-xs font-semibold border border-[#9C7125]/40 text-[#9C7125] bg-[#FDF8EE] rounded cursor-pointer"
+                              >
+                                Pay K100
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          {isStaff && (
-                            <select
-                              value={sess.status}
-                              onChange={async (e) => {
-                                await updateSessionStatus(sess.id, e.target.value as SessionStatus);
-                                await onRefresh();
-                              }}
-                              className="text-xs border border-[#E2E5DE] rounded px-2 py-1.5 bg-white"
-                            >
-                              <option value="Scheduled">Scheduled</option>
-                              <option value="Live">Live</option>
-                              <option value="Completed">Completed</option>
-                              <option value="Cancelled">Cancelled</option>
-                            </select>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onOpenClassroom(sess)}
-                            className="px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded cursor-pointer"
-                          >
-                            Launch Room
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -1773,14 +2840,88 @@ export function PortalView({
             </div>
           )}
 
-          {/* STAFF & TUTORS TAB (Admin) */}
+          {/* ADMINS & TUTORS TAB (Admin) */}
           {activeTab === 'tutors' && isAdmin && (
-            <div className="space-y-5">
+            <div className="space-y-6">
+              {/* Co-Admins Section */}
+              <div className="space-y-4">
+                <div className="bg-white border border-[#E2E5DE] rounded-lg p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="font-serif text-lg font-semibold text-[#13201B] flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#0F4C3A]" />
+                      Administrators (Co-Admins)
+                    </h2>
+                    <p className="text-sm text-[#52605A]">
+                      Grant full admin access (students, billing, disable/enable, tutors, and inquiries) to a trusted co-admin&apos;s verified Google email. They must sign in with Google using that exact email.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminForm((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    Add Co-Admin
+                  </button>
+                </div>
+
+                {showAdminForm && (
+                  <form onSubmit={handleInviteAdmin} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-3 gap-4">
+                    <input required value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Co-Admin full name *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                    <input required type="email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="Verified Google email *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                    <input value={adminPhone} onChange={(e) => setAdminPhone(e.target.value)} placeholder="Phone (+260...)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                    <div className="sm:col-span-3 flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowAdminForm(false)} className="px-3 py-2 text-xs text-[#52605A] cursor-pointer">Cancel</button>
+                      <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer">Grant Admin Access</button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="bg-white border border-[#E2E5DE] rounded-lg divide-y divide-[#E2E5DE]">
+                  <div className="px-5 py-3 bg-[#F9F9F7] border-b border-[#E2E5DE]">
+                    <h3 className="text-xs font-semibold text-[#52605A]">Authorized Admins &amp; Directors (Full Access to Every Tutor&apos;s Work)</h3>
+                  </div>
+                  <div className="p-4 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-semibold text-[#13201B]">{CENTER_CONTACT.founderFullName}</p>
+                      <p className="text-xs text-[#52605A]">{ADMIN_EMAIL} · Center Director · Full access to all tutors&apos; classes, attendance, grades &amp; resources</p>
+                    </div>
+                    <span className="text-xs font-semibold text-[#0F4C3A]">Director / Owner</span>
+                  </div>
+                  {adminInvites.map((a) => (
+                    <div key={a.id} className="p-4 flex items-center justify-between gap-4">
+                      <div>
+                        <p className="text-sm font-semibold text-[#13201B]">{a.fullName}</p>
+                        <p className="text-xs text-[#52605A]">
+                          {a.email}{a.phone ? ` · ${a.phone}` : ''} · Full oversight of all tutors&apos; work
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs font-medium text-[#0F4C3A]">{a.status}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove admin ${a.fullName}`}
+                          onClick={async () => {
+                            await deleteAdminInvite(a.id);
+                            await onRefresh();
+                            notify('Co-admin invite removed.');
+                          }}
+                          className="text-[#52605A] hover:text-[#B42318] p-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Tutors Section */}
               <div className="bg-white border border-[#E2E5DE] rounded-lg p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <h2 className="font-serif text-lg font-semibold text-[#13201B]">Tutor-Specific Logins</h2>
+                  <h2 className="font-serif text-lg font-semibold text-[#13201B]">Tutor Accounts &amp; Logins</h2>
                   <p className="text-sm text-[#52605A]">
-                    Add a tutor&apos;s Google email address to grant them staff access (manage classes, mark attendance, enter ECZ grades, publish notes) without billing or delete privileges.
+                    Add a tutor with an Email &amp; Password login (or verified Google email) and assign their subjects. The Director / Admin can access and manage every tutor&apos;s classes, attendance, grades, and resources.
                   </p>
                 </div>
                 <button
@@ -1793,16 +2934,119 @@ export function PortalView({
                 </button>
               </div>
 
+              {createdTutorLoginInfo && (
+                <div className="bg-[#E8F0ED] border border-[#0F4C3A]/30 rounded-lg p-5 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-serif text-base font-semibold text-[#13201B]">
+                        Tutor Login Created for {createdTutorLoginInfo.tutorName}
+                      </h3>
+                      <p className="text-xs text-[#52605A]">
+                        Share these credentials now—for security, the password is not saved anywhere after you close this box.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCreatedTutorLoginInfo(null)}
+                      className="text-xs font-medium text-[#52605A] hover:text-[#13201B] cursor-pointer"
+                    >
+                      Hide &amp; Clear
+                    </button>
+                  </div>
+                  <div className="bg-white border border-[#E2E5DE] rounded-md px-4 py-3 text-xs space-y-1 font-mono text-[#13201B]">
+                    <p><span className="text-[#52605A]">Email:</span> {createdTutorLoginInfo.email}</p>
+                    <p><span className="text-[#52605A]">Temporary Password:</span> {createdTutorLoginInfo.password}</p>
+                    <p><span className="text-[#52605A]">Assigned Subjects:</span> {createdTutorLoginInfo.subjects}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(
+                        `KingsBridge Tuition Center Tutor Login for ${createdTutorLoginInfo.tutorName}\nWebsite: ${window.location.origin}\nEmail: ${createdTutorLoginInfo.email}\nPassword: ${createdTutorLoginInfo.password}\nAssigned Subjects: ${createdTutorLoginInfo.subjects}\n\nTap Sign In / Portal and enter your email and password.`,
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C]"
+                    >
+                      Send Login on WhatsApp
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(
+                          `Email: ${createdTutorLoginInfo.email}\nPassword: ${createdTutorLoginInfo.password}\nSubjects: ${createdTutorLoginInfo.subjects}`,
+                        );
+                        notify('Tutor login details copied.');
+                      }}
+                      className="px-3.5 py-2 text-xs font-medium border border-[#E2E5DE] bg-white text-[#13201B] rounded-md hover:bg-[#F9F9F7] cursor-pointer"
+                    >
+                      Copy Details
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {showTutorForm && (
                 <form onSubmit={handleInviteTutor} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-2 gap-4">
                   <input required value={tutorName} onChange={(e) => setTutorName(e.target.value)} placeholder="Tutor full name *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <input required type="email" value={tutorEmail} onChange={(e) => setTutorEmail(e.target.value)} placeholder="Tutor Google email *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <input value={tutorRoleTitle} onChange={(e) => setTutorRoleTitle(e.target.value)} placeholder="Role (e.g. Sciences Tutor)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input value={tutorSubject} onChange={(e) => setTutorSubject(e.target.value)} placeholder="Subjects taught" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input value={tutorCredentials} onChange={(e) => setTutorCredentials(e.target.value)} placeholder="Qualification (e.g. BSc Ed, UNZA)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <input value={tutorPhone} onChange={(e) => setTutorPhone(e.target.value)} placeholder="Phone (+260...)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input value={tutorPhotoUrl} onChange={(e) => setTutorPhotoUrl(e.target.value)} placeholder="Optional photo URL (https://...)" className="sm:col-span-2 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                  <div className="sm:col-span-2 space-y-2 border-t border-[#E2E5DE] pt-3">
+                    <p className="text-xs font-semibold text-[#13201B]">Assign Subjects to this Tutor</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {AVAILABLE_SUBJECTS.map((subj) => {
+                        const selected = tutorAssignedSubjects.includes(subj);
+                        return (
+                          <button
+                            key={subj}
+                            type="button"
+                            onClick={() => setTutorAssignedSubjects((prev) => toggleSubjectInList(prev, subj))}
+                            className={`px-2.5 py-1 text-xs font-medium rounded border cursor-pointer ${
+                              selected
+                                ? 'bg-[#0F4C3A] text-white border-[#0F4C3A]'
+                                : 'bg-white text-[#52605A] border-[#E2E5DE] hover:border-[#0F4C3A]'
+                            }`}
+                          >
+                            {selected ? '✓ ' : ''}{subj}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <input value={tutorCredentials} onChange={(e) => setTutorCredentials(e.target.value)} placeholder="Qualification (e.g. BSc Ed, UNZA)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                  <input value={tutorPhotoUrl} onChange={(e) => setTutorPhotoUrl(e.target.value)} placeholder="Optional photo URL (https://...)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <textarea rows={2} value={tutorBio} onChange={(e) => setTutorBio(e.target.value)} placeholder="Short tutor bio shown on the public website" className="sm:col-span-2 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                  <div className="sm:col-span-2 border-t border-[#E2E5DE] pt-3 space-y-3">
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#13201B] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tutorCreateLogin}
+                        onChange={(e) => setTutorCreateLogin(e.target.checked)}
+                        className="accent-[#0F4C3A]"
+                      />
+                      Create tutor portal login (Email &amp; Password)
+                    </label>
+                    {tutorCreateLogin && (
+                      <div className="grid sm:grid-cols-3 gap-3">
+                        <input
+                          type="text"
+                          value={tutorLoginPassword}
+                          onChange={(e) => setTutorLoginPassword(e.target.value)}
+                          placeholder="Temporary password (min 8 chars)"
+                          minLength={8}
+                          required={tutorCreateLogin}
+                          className="sm:col-span-2 px-3 py-2 text-sm font-mono border border-[#E2E5DE] rounded-md"
+                        />
+                        <button
+                          type="button"
+                          onClick={generateTutorTempPassword}
+                          className="px-3 py-2 text-xs font-medium border border-[#0F4C3A] text-[#0F4C3A] rounded-md hover:bg-[#E8F0ED] cursor-pointer"
+                        >
+                          Generate Password
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <label className="sm:col-span-2 flex items-center gap-2 text-xs text-[#13201B]">
                     <input
                       type="checkbox"
@@ -1813,42 +3057,255 @@ export function PortalView({
                   </label>
                   <div className="sm:col-span-2 flex justify-end gap-2">
                     <button type="button" onClick={() => setShowTutorForm(false)} className="px-3 py-2 text-xs text-[#52605A] cursor-pointer">Cancel</button>
-                    <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer">Grant Access &amp; Save</button>
+                    <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer">
+                      {actionBusy ? 'Saving...' : tutorCreateLogin ? 'Create Tutor & Password' : 'Grant Access & Save'}
+                    </button>
                   </div>
                 </form>
               )}
 
               <div className="bg-white border border-[#E2E5DE] rounded-lg divide-y divide-[#E2E5DE]">
                 <div className="px-5 py-3 bg-[#F9F9F7] border-b border-[#E2E5DE]">
-                  <h3 className="text-xs font-semibold text-[#52605A]">Private Tutor Login Allowlist</h3>
+                  <h3 className="text-xs font-semibold text-[#52605A]">Private Tutor Login Allowlist &amp; Assigned Subjects</h3>
                 </div>
                 {tutorInvites.length === 0 ? (
                   <p className="p-6 text-sm text-[#52605A]">No additional tutor logins added yet. Add a tutor&apos;s Google email above.</p>
                 ) : (
-                  tutorInvites.map((t) => (
-                    <div key={t.id} className="p-4 flex items-center justify-between gap-4">
-                      <div>
-                        <p className="text-sm font-semibold text-[#13201B]">{t.fullName}</p>
-                        <p className="text-xs text-[#52605A]">
-                          {t.email} · {t.subjectArea}{t.phone ? ` · ${t.phone}` : ''}
-                        </p>
+                  tutorInvites.map((t) => {
+                    const assigned = t.assignedSubjects || parseSubjectsCsv(t.subjectArea);
+                    const isEditing = editingTutorSubjectsId === t.id;
+                    return (
+                      <div key={t.id} className="p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-4">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-semibold text-[#13201B]">{t.fullName}</p>
+                              <span className="px-1.5 py-0.5 text-[10px] font-medium border border-[#E2E5DE] bg-[#F9F9F7] text-[#52605A] rounded">
+                                {t.linkedUid ? 'Password Login' : 'Google Sign-In'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#52605A]">
+                              {t.email}{t.phone ? ` · ${t.phone}` : ''}
+                            </p>
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {assigned.length === 0 ? (
+                                <span className="px-1.5 py-0.5 text-[10px] font-medium bg-[#FDF8EE] text-[#9C7125] rounded">
+                                  No subjects assigned
+                                </span>
+                              ) : (
+                                assigned.map((subj) => (
+                                  <span
+                                    key={subj}
+                                    className="px-2 py-0.5 text-[10px] font-semibold bg-[#E8F0ED] text-[#0F4C3A] rounded"
+                                  >
+                                    {subj}
+                                  </span>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setOversightTutorId(oversightTutorId === t.id ? null : t.id)}
+                              className="px-2.5 py-1 text-xs font-medium border border-[#E2E5DE] text-[#13201B] rounded hover:bg-[#F1F2EE] cursor-pointer whitespace-nowrap"
+                            >
+                              {oversightTutorId === t.id ? 'Hide Work' : 'View Work'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingTutorSubjectsId(null);
+                                } else {
+                                  setEditingTutorSubjectsId(t.id);
+                                  setEditTutorSubjects(assigned);
+                                }
+                              }}
+                              className="px-2.5 py-1 text-xs font-medium border border-[#0F4C3A]/35 text-[#0F4C3A] rounded hover:bg-[#E8F0ED] cursor-pointer whitespace-nowrap"
+                            >
+                              {isEditing ? 'Close' : 'Assign Subjects'}
+                            </button>
+                            <span className="text-xs font-medium text-[#0F4C3A]">{t.status}</span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteTutorInvite(t.id);
+                                await onRefresh();
+                                notify('Tutor invite removed.');
+                              }}
+                              className="text-[#52605A] hover:text-[#B42318] p-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditing && (
+                          <div className="bg-[#F9F9F7] border border-[#E2E5DE] rounded-md p-3 space-y-2.5">
+                            <p className="text-xs font-semibold text-[#13201B]">
+                              Select subjects assigned to {t.fullName}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {AVAILABLE_SUBJECTS.map((subj) => {
+                                const selected = editTutorSubjects.some((x) => x.toLowerCase() === subj.toLowerCase());
+                                return (
+                                  <button
+                                    key={subj}
+                                    type="button"
+                                    onClick={() => setEditTutorSubjects((prev) => toggleSubjectInList(prev, subj))}
+                                    className={`px-2.5 py-1 text-xs font-medium rounded border cursor-pointer ${
+                                      selected
+                                        ? 'bg-[#0F4C3A] text-white border-[#0F4C3A]'
+                                        : 'bg-white text-[#52605A] border-[#E2E5DE] hover:border-[#0F4C3A]'
+                                    }`}
+                                  >
+                                    {selected ? '✓ ' : ''}{subj}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => void handleSaveTutorSubjects(t.id)}
+                                className="px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C] cursor-pointer"
+                              >
+                                Save Subjects
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingTutorSubjectsId(null)}
+                                className="px-2 py-1.5 text-xs text-[#52605A] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-xs font-medium text-[#0F4C3A]">{t.status}</span>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await deleteTutorInvite(t.id);
-                            await onRefresh();
-                            notify('Tutor invite removed.');
-                          }}
-                          className="text-[#52605A] hover:text-[#B42318] p-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Director Oversight Panel */}
+              <div className="bg-white border border-[#E2E5DE] rounded-lg overflow-hidden">
+                <div className="px-5 py-4 bg-[#F9F9F7] border-b border-[#E2E5DE] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-serif text-base font-semibold text-[#13201B]">
+                      Director Oversight — Every Tutor&apos;s Work
+                    </h3>
+                    <p className="text-xs text-[#52605A]">
+                      As Director / Admin, you have full access to view, join, edit, and manage all classes, attendance logs, grades, and resources created by every tutor.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-mono text-[#0F4C3A]">
+                    <span>{sessions.length} classes</span>
+                    <span>·</span>
+                    <span>{attendance.length} logs</span>
+                    <span>·</span>
+                    <span>{assessments.length} grades</span>
+                    <span>·</span>
+                    <span>{resources.length} resources</span>
+                  </div>
+                </div>
+                {tutorInvites.length === 0 ? (
+                  <p className="p-5 text-sm text-[#52605A]">
+                    Add tutors above to track each tutor&apos;s classes, attendance logs, grades, and resources here.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#E2E5DE]">
+                    {tutorInvites.map((t) => {
+                      const work = getTutorWorkSummary(t);
+                      const expanded = oversightTutorId === t.id;
+                      return (
+                        <div key={`ov-${t.id}`} className="p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                              <p className="text-sm font-semibold text-[#13201B]">{t.fullName}</p>
+                              <p className="text-xs text-[#52605A] font-mono tabular-nums">
+                                {work.sessions.length} classes · {work.attendance.length} attendance · {work.assessments.length} grades · {work.resources.length} resources
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setOversightTutorId(expanded ? null : t.id)}
+                              className="px-3 py-1.5 text-xs font-semibold border border-[#0F4C3A] text-[#0F4C3A] rounded hover:bg-[#E8F0ED] cursor-pointer"
+                            >
+                              {expanded ? 'Hide Details' : 'Inspect Work'}
+                            </button>
+                          </div>
+
+                          {expanded && (
+                            <div className="grid md:grid-cols-3 gap-3 bg-[#F9F9F7] border border-[#E2E5DE] rounded-md p-3 text-xs">
+                              <div className="space-y-2">
+                                <p className="font-semibold text-[#13201B]">Classes ({work.sessions.length})</p>
+                                {work.sessions.length === 0 ? (
+                                  <p className="text-[#52605A]">No classes scheduled yet.</p>
+                                ) : (
+                                  work.sessions.map((s) => (
+                                    <div key={s.id} className="bg-white border border-[#E2E5DE] rounded p-2 space-y-1">
+                                      <p className="font-medium text-[#13201B]">{s.courseTitle}</p>
+                                      <p className="text-[#52605A]">{s.dateLabel} · {s.startTime}–{s.endTime} · {s.status}</p>
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenClassroom(s)}
+                                        className="text-[#0F4C3A] font-semibold underline cursor-pointer"
+                                      >
+                                        Join / Monitor Room
+                                      </button>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                              <div className="space-y-2">
+                                <p className="font-semibold text-[#13201B]">Grades Entered ({work.assessments.length})</p>
+                                {work.assessments.length === 0 ? (
+                                  <p className="text-[#52605A]">No assessments recorded yet.</p>
+                                ) : (
+                                  work.assessments.map((a) => (
+                                    <div key={a.id} className="bg-white border border-[#E2E5DE] rounded p-2">
+                                      <p className="font-medium text-[#13201B]">{a.studentName}: {a.score}/{a.maxScore}</p>
+                                      <p className="text-[#52605A]">{a.title} · {a.gradeLabel}</p>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                              <div className="space-y-2">
+                                <p className="font-semibold text-[#13201B]">Resources ({work.resources.length})</p>
+                                {work.resources.length === 0 ? (
+                                  <p className="text-[#52605A]">No resources published yet.</p>
+                                ) : (
+                                  work.resources.map((r) => (
+                                    <div key={r.id} className="bg-white border border-[#E2E5DE] rounded p-2 flex items-start justify-between gap-2">
+                                      <div>
+                                        <p className="font-medium text-[#13201B]">{r.title}</p>
+                                        <p className="text-[#52605A]">{r.kind} · {r.courseTitle}</p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          await deleteResource(r.id);
+                                          await onRefresh();
+                                          notify('Resource removed.');
+                                        }}
+                                        className="text-[#52605A] hover:text-[#B42318] p-0.5 cursor-pointer"
+                                        aria-label={`Delete ${r.title}`}
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 

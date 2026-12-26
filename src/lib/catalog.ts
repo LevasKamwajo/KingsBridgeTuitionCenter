@@ -1,4 +1,4 @@
-import type {Course, ClassSession, ResourceItem} from '../types';
+import type {Course, ClassSession, ResourceItem, Student} from '../types';
 
 const BASE = import.meta.env.BASE_URL || '/';
 
@@ -194,6 +194,121 @@ export const PREVIEW_RESOURCES: ResourceItem[] = [
 
 export function formatCurrency(amount: number): string {
   return `K${amount.toLocaleString('en-ZM', {minimumFractionDigits: 0, maximumFractionDigits: 2})}`;
+}
+
+export const AVAILABLE_SUBJECTS = [
+  'Mathematics',
+  'Additional Mathematics',
+  'Physics',
+  'Chemistry',
+  'Biology',
+  'Integrated Science',
+  'English',
+  'Civic Education',
+  'Commerce',
+  'Principles of Accounts',
+  'Geography',
+  'History',
+  'Computer Studies',
+  'Exam Prep',
+  'Sciences',
+] as const;
+
+export function parseSubjectsCsv(csv?: string | null): string[] {
+  if (!csv) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of csv.split(/[;,·]/)) {
+    const clean = part.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(clean);
+    }
+  }
+  return result;
+}
+
+export function formatSubjectsCsv(subjects: string[]): string {
+  const unique = parseSubjectsCsv(subjects.join(', '));
+  return unique.join(', ').slice(0, 500);
+}
+
+export function normalizeSubjectMatches(
+  allowedSubjects: string[],
+  target: {subject?: string; courseTitle?: string},
+): boolean {
+  if (allowedSubjects.length === 0) return false;
+  const sessSubj = (target.subject || '').trim().toLowerCase();
+  const sessTitle = (target.courseTitle || '').trim().toLowerCase();
+  return allowedSubjects.some((raw) => {
+    const s = raw.trim().toLowerCase();
+    if (!s) return false;
+    if (sessSubj && (sessSubj === s || sessSubj.includes(s))) return true;
+    if (sessTitle && sessTitle.includes(s)) return true;
+    // Broad Sciences match only when session is explicitly categorized as Sciences
+    if (
+      sessSubj === 'sciences' &&
+      (s === 'physics' || s === 'chemistry' || s === 'biology' || s === 'integrated science')
+    ) {
+      return sessTitle ? sessTitle.includes(s) : false;
+    }
+    return false;
+  });
+}
+
+function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function isStudentExpired(student: Student): boolean {
+  const exp = (student.expiryDate || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(exp) && exp < getTodayIsoDate();
+}
+
+export function getStudentPaidSubjects(student: Student): string[] {
+  if (student.paidSubjects !== undefined) {
+    return student.paidSubjects;
+  }
+  // Backwards compatibility for pre-existing student docs without paidSubjectsCsv
+  if (student.feeStatus === 'Paid') {
+    const inferred = AVAILABLE_SUBJECTS.filter((s) =>
+      student.primaryCourse.toLowerCase().includes(s.toLowerCase()),
+    );
+    return inferred.length > 0 ? [...inferred] : [student.primaryCourse];
+  }
+  return [];
+}
+
+export function isStudentPaidForSession(
+  student: Student,
+  session: {subject?: string; courseTitle?: string},
+): boolean {
+  if (student.status === 'Disabled' || isStudentExpired(student)) return false;
+  const paid = getStudentPaidSubjects(student);
+  if (paid.length === 0) return false;
+  return normalizeSubjectMatches(paid, session);
+}
+
+export function canLearnerAttendSession(
+  session: {subject?: string; courseTitle?: string},
+  students: Student[],
+  isStaff: boolean,
+): boolean {
+  if (isStaff) return true;
+  if (students.length === 0) return false;
+  return students.some((student) => isStudentPaidForSession(student, session));
+}
+
+export function isTutorAssignedToSession(
+  session: {subject?: string; courseTitle?: string},
+  assignedSubjects: string[],
+  isAdmin: boolean,
+): boolean {
+  if (isAdmin) return true;
+  if (assignedSubjects.length === 0) return true;
+  return normalizeSubjectMatches(assignedSubjects, session);
 }
 
 export function sanitizeId(input: string): string {
