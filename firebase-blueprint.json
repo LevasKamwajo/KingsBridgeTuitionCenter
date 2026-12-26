@@ -9,6 +9,7 @@
         "displayName": {"type": "string", "minLength": 1, "maxLength": 100},
         "email": {"type": "string", "format": "email", "maxLength": 160},
         "role": {"type": "string", "enum": ["admin", "tutor", "parent", "student"]},
+        "position": {"type": "string", "maxLength": 80},
         "createdAt": {"type": "string", "format": "date-time"},
         "updatedAt": {"type": "string", "format": "date-time"}
       },
@@ -226,13 +227,15 @@
     },
     "TutorInvite": {
       "title": "TutorInvite",
-      "description": "Admin-approved tutor login record allowing verified staff Google accounts tutor privileges.",
+      "description": "Admin-approved tutor login record allowing verified staff Google accounts or UID-linked password accounts tutor privileges.",
       "type": "object",
       "properties": {
         "email": {"type": "string", "format": "email", "maxLength": 160},
         "fullName": {"type": "string", "minLength": 2, "maxLength": 100},
         "subjectArea": {"type": "string", "minLength": 2, "maxLength": 100},
         "assignedSubjectsCsv": {"type": "string", "maxLength": 500},
+        "position": {"type": "string", "maxLength": 80},
+        "permissionsCsv": {"type": "string", "maxLength": 500},
         "linkedUid": {"type": "string", "maxLength": 128},
         "phone": {"type": "string", "maxLength": 40},
         "status": {"type": "string", "enum": ["Active", "Invited"]},
@@ -243,11 +246,14 @@
     },
     "AdminInvite": {
       "title": "AdminInvite",
-      "description": "Approved administrator email allowlist granting verified Google accounts co-admin access.",
+      "description": "Approved director/co-admin allowlist supporting positions, role permissions, verified Google accounts, or UID-linked password accounts.",
       "type": "object",
       "properties": {
         "email": {"type": "string", "format": "email", "maxLength": 160},
         "fullName": {"type": "string", "minLength": 2, "maxLength": 100},
+        "position": {"type": "string", "maxLength": 80},
+        "permissionsCsv": {"type": "string", "maxLength": 500},
+        "linkedUid": {"type": "string", "maxLength": 128},
         "phone": {"type": "string", "maxLength": 40},
         "status": {"type": "string", "enum": ["Active", "Invited"]},
         "createdByUid": {"type": "string", "maxLength": 128},

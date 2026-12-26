@@ -229,7 +229,7 @@ export default function App() {
           resources={resources.length > 0 ? resources : PREVIEW_RESOURCES}
           userId={profile?.uid || 'guest-visitor'}
           userName={profile?.displayName || 'Guest Learner'}
-          userRole={profile ? (isAdmin ? 'Founder / Director' : isStaff ? 'Tutor' : 'Student / Parent') : 'Visitor'}
+          userRole={profile ? (profile.position || (isAdmin ? 'Director / Admin' : isStaff ? 'Tutor' : 'Student / Parent')) : 'Visitor'}
           onBack={() => setView(profile ? 'portal' : 'public')}
           isAuthenticated={Boolean(profile)}
           onLogAttendance={profile ? handleClassroomAttendance : undefined}

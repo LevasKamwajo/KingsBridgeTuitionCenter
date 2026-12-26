@@ -1,4 +1,4 @@
-import type {Course, ClassSession, ResourceItem, Student} from '../types';
+import type {Course, ClassSession, ResourceItem, StaffPermissionId, Student} from '../types';
 
 const BASE = import.meta.env.BASE_URL || '/';
 
@@ -309,6 +309,166 @@ export function isTutorAssignedToSession(
   if (isAdmin) return true;
   if (assignedSubjects.length === 0) return true;
   return normalizeSubjectMatches(assignedSubjects, session);
+}
+
+export const STAFF_PERMISSION_OPTIONS: Array<{
+  id: StaffPermissionId;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'oversight_tutors',
+    label: "Access every tutor's work",
+    description: 'View, join, and manage all tutors’ classes, attendance, grades & resources',
+  },
+  {
+    id: 'manage_staff',
+    label: 'Manage Directors, Admins & Tutors',
+    description: 'Add staff accounts, positions, subjects, and role permissions',
+  },
+  {
+    id: 'manage_students',
+    label: 'Manage learners',
+    description: 'Enroll students, create logins, edit subjects, and disable/enable access',
+  },
+  {
+    id: 'manage_billing',
+    label: 'Manage fees & payments',
+    description: 'Invoices, MoMo verification, payment & expiry dates, and reminders',
+  },
+  {
+    id: 'manage_schedule',
+    label: 'Manage courses & schedule',
+    description: 'Create programs, timetables, and live classroom sessions',
+  },
+  {
+    id: 'manage_grades',
+    label: 'Manage grades & reports',
+    description: 'Record assessments, scores, feedback, and report cards',
+  },
+  {
+    id: 'manage_resources',
+    label: 'Manage resources',
+    description: 'Publish or delete worksheets, lesson notes, and past papers',
+  },
+  {
+    id: 'manage_inquiries',
+    label: 'Manage trial inquiries',
+    description: 'View and follow up parent booking requests',
+  },
+];
+
+export interface PositionPreset {
+  title: string;
+  summary: string;
+  defaultPermissions: StaffPermissionId[];
+}
+
+export const ADMIN_POSITION_PRESETS: PositionPreset[] = [
+  {
+    title: 'Director',
+    summary: "Full leadership oversight of every tutor's work, staff, learners, and tuition.",
+    defaultPermissions: [
+      'oversight_tutors',
+      'manage_staff',
+      'manage_students',
+      'manage_billing',
+      'manage_schedule',
+      'manage_grades',
+      'manage_resources',
+      'manage_inquiries',
+    ],
+  },
+  {
+    title: 'Deputy Director',
+    summary: "Oversees all tutors' work, academics, schedules, and student welfare.",
+    defaultPermissions: [
+      'oversight_tutors',
+      'manage_students',
+      'manage_schedule',
+      'manage_grades',
+      'manage_resources',
+      'manage_inquiries',
+    ],
+  },
+  {
+    title: 'Academic Coordinator',
+    summary: 'Coordinates timetables, live classes, grades, and tutor quality.',
+    defaultPermissions: [
+      'oversight_tutors',
+      'manage_schedule',
+      'manage_grades',
+      'manage_resources',
+    ],
+  },
+  {
+    title: 'Head of Department',
+    summary: 'Supervises subject tutors, lessons, assessments, and exam prep packs.',
+    defaultPermissions: [
+      'oversight_tutors',
+      'manage_schedule',
+      'manage_grades',
+      'manage_resources',
+    ],
+  },
+  {
+    title: 'Bursar / Finance Officer',
+    summary: 'Tracks MoMo payments, payment/expiry dates, and unpaid learner locks.',
+    defaultPermissions: ['manage_billing', 'manage_students'],
+  },
+  {
+    title: 'Admissions / Registrar',
+    summary: 'Enrolls learners, handles parent inquiries, and manages class rosters.',
+    defaultPermissions: ['manage_students', 'manage_inquiries', 'manage_schedule'],
+  },
+  {
+    title: 'Center Administrator',
+    summary: 'Handles daily center administration, learners, billing, and communications.',
+    defaultPermissions: [
+      'oversight_tutors',
+      'manage_students',
+      'manage_billing',
+      'manage_schedule',
+      'manage_inquiries',
+    ],
+  },
+];
+
+export const TUTOR_POSITION_PRESETS: PositionPreset[] = [
+  {
+    title: 'Subject Tutor',
+    summary: 'Teaches assigned subjects, logs attendance, enters grades, and shares notes.',
+    defaultPermissions: ['manage_schedule', 'manage_grades', 'manage_resources'],
+  },
+  {
+    title: 'Senior Tutor',
+    summary: 'Leads assigned subjects and can review peer classes and lesson quality.',
+    defaultPermissions: ['oversight_tutors', 'manage_schedule', 'manage_grades', 'manage_resources'],
+  },
+  {
+    title: 'Head of Department',
+    summary: 'Oversees subject department teaching, grades, resources, and mock exams.',
+    defaultPermissions: ['oversight_tutors', 'manage_schedule', 'manage_grades', 'manage_resources'],
+  },
+  {
+    title: 'ECZ Exam Prep Tutor',
+    summary: 'Focuses on past-paper coaching, mock tests, and revision sessions.',
+    defaultPermissions: ['manage_schedule', 'manage_grades', 'manage_resources'],
+  },
+  {
+    title: 'Practical / Lab Tutor',
+    summary: 'Runs alternative-to-practical and science experiment coaching.',
+    defaultPermissions: ['manage_schedule', 'manage_resources'],
+  },
+  {
+    title: 'Assistant Tutor',
+    summary: 'Supports live classes, attendance tracking, and learner questions.',
+    defaultPermissions: ['manage_resources'],
+  },
+];
+
+export function getPermissionLabel(id: string): string {
+  return STAFF_PERMISSION_OPTIONS.find((opt) => opt.id === id)?.label || id;
 }
 
 export function sanitizeId(input: string): string {

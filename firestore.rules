@@ -28,10 +28,8 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerified() && (
-        request.auth.token.email == 'levaskamwajo@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return (isVerified() && request.auth.token.email == 'levaskamwajo@gmail.com') ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     function hasLinkedTutorInvite(email, uid) {
@@ -39,6 +37,13 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/tutorInvites/$(email.lower().replace('[^a-z0-9]', '_')))
         && 'linkedUid' in get(/databases/$(database)/documents/tutorInvites/$(email.lower().replace('[^a-z0-9]', '_'))).data
         && get(/databases/$(database)/documents/tutorInvites/$(email.lower().replace('[^a-z0-9]', '_'))).data.linkedUid == uid;
+    }
+
+    function hasLinkedAdminInvite(email, uid) {
+      return email is string
+        && exists(/databases/$(database)/documents/adminInvites/$(email.lower().replace('[^a-z0-9]', '_')))
+        && 'linkedUid' in get(/databases/$(database)/documents/adminInvites/$(email.lower().replace('[^a-z0-9]', '_'))).data
+        && get(/databases/$(database)/documents/adminInvites/$(email.lower().replace('[^a-z0-9]', '_'))).data.linkedUid == uid;
     }
 
     function isTutor() {
@@ -80,11 +85,12 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'position', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && isNonEmptyStr(data.displayName, 1, 100)
         && isValidEmail(data.email)
         && data.role in ['admin', 'tutor', 'parent', 'student']
+        && (!('position' in data) || isStrMax(data.position, 80))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -238,11 +244,13 @@ service cloud.firestore {
 
     function isValidTutorInvite(data) {
       return data.keys().hasAll(['email', 'fullName', 'subjectArea', 'phone', 'status', 'createdByUid', 'createdAt'])
-        && data.keys().hasOnly(['email', 'fullName', 'subjectArea', 'assignedSubjectsCsv', 'linkedUid', 'phone', 'status', 'createdByUid', 'createdAt'])
+        && data.keys().hasOnly(['email', 'fullName', 'subjectArea', 'assignedSubjectsCsv', 'position', 'permissionsCsv', 'linkedUid', 'phone', 'status', 'createdByUid', 'createdAt'])
         && isValidEmail(data.email)
         && isNonEmptyStr(data.fullName, 2, 100)
         && isNonEmptyStr(data.subjectArea, 2, 100)
         && (!('assignedSubjectsCsv' in data) || isStrMax(data.assignedSubjectsCsv, 500))
+        && (!('position' in data) || isStrMax(data.position, 80))
+        && (!('permissionsCsv' in data) || isStrMax(data.permissionsCsv, 500))
         && (!('linkedUid' in data) || isStrMax(data.linkedUid, 128))
         && isStrMax(data.phone, 40)
         && data.status in ['Active', 'Invited']
@@ -252,9 +260,12 @@ service cloud.firestore {
 
     function isValidAdminInvite(data) {
       return data.keys().hasAll(['email', 'fullName', 'phone', 'status', 'createdByUid', 'createdAt'])
-        && data.keys().hasOnly(['email', 'fullName', 'phone', 'status', 'createdByUid', 'createdAt'])
+        && data.keys().hasOnly(['email', 'fullName', 'position', 'permissionsCsv', 'linkedUid', 'phone', 'status', 'createdByUid', 'createdAt'])
         && isValidEmail(data.email)
         && isNonEmptyStr(data.fullName, 2, 100)
+        && (!('position' in data) || isStrMax(data.position, 80))
+        && (!('permissionsCsv' in data) || isStrMax(data.permissionsCsv, 500))
+        && (!('linkedUid' in data) || isStrMax(data.linkedUid, 128))
         && isStrMax(data.phone, 40)
         && data.status in ['Active', 'Invited']
         && isValidId(data.createdByUid)
@@ -368,7 +379,10 @@ service cloud.firestore {
             (isVerified() && hasTutorInvite(request.auth.token.email)) ||
             hasLinkedTutorInvite(request.auth.token.email, request.auth.uid)
           )) ||
-          (isVerified() && incoming().role == 'admin' && hasAdminInvite(request.auth.token.email)) ||
+          (incoming().role == 'admin' && (
+            (isVerified() && hasAdminInvite(request.auth.token.email)) ||
+            hasLinkedAdminInvite(request.auth.token.email, request.auth.uid)
+          )) ||
           (isAdmin() && incoming().role == 'admin')
         );
       allow update: if isSignedIn() && isValidId(userId)
@@ -382,8 +396,11 @@ service cloud.firestore {
           (request.auth.uid == userId && incoming().role == 'tutor' && (
             (isVerified() && hasTutorInvite(request.auth.token.email)) ||
             hasLinkedTutorInvite(request.auth.token.email, request.auth.uid)
-          ) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])) ||
-          (isVerified() && request.auth.uid == userId && incoming().role == 'admin' && hasAdminInvite(request.auth.token.email) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
+          ) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'position', 'updatedAt'])) ||
+          (request.auth.uid == userId && incoming().role == 'admin' && (
+            (isVerified() && hasAdminInvite(request.auth.token.email)) ||
+            hasLinkedAdminInvite(request.auth.token.email, request.auth.uid)
+          ) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'position', 'updatedAt']))
         );
       allow delete: if isAdmin() && isValidId(userId);
     }
@@ -393,14 +410,22 @@ service cloud.firestore {
       allow get: if isValidId(adminUid) && (isAdmin() || (isSignedIn() && request.auth.uid == adminUid));
       allow list: if isAdmin();
       allow create: if isValidId(adminUid) && isValidAdminRecord(incoming()) && incoming().grantedAt == request.time
-        && (isAdmin() || (isVerified() && request.auth.uid == adminUid && incoming().uid == request.auth.uid && incoming().email == request.auth.token.email && hasAdminInvite(request.auth.token.email)));
+        && (
+          isAdmin() ||
+          (isVerified() && request.auth.uid == adminUid && incoming().uid == request.auth.uid && incoming().email == request.auth.token.email && hasAdminInvite(request.auth.token.email)) ||
+          (isSignedIn() && request.auth.uid == adminUid && incoming().uid == request.auth.uid && incoming().email == request.auth.token.email && hasLinkedAdminInvite(request.auth.token.email, request.auth.uid))
+        );
       allow update: if false;
       allow delete: if isAdmin() && isValidId(adminUid);
     }
 
-    // Co-admin invites allowlist (verified Google accounts only)
+    // Directors & co-admin invites allowlist (verified Google accounts or admin-linked password accounts)
     match /adminInvites/{inviteId} {
-      allow get: if isValidId(inviteId) && (isAdmin() || (isVerified() && existing().email.lower() == request.auth.token.email.lower()));
+      allow get: if isValidId(inviteId) && (
+        isAdmin() ||
+        (isVerified() && existing().email.lower() == request.auth.token.email.lower()) ||
+        (isSignedIn() && 'linkedUid' in existing() && existing().linkedUid == request.auth.uid)
+      );
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(inviteId)
         && isValidAdminInvite(incoming())
@@ -410,7 +435,7 @@ service cloud.firestore {
         && isValidAdminInvite(incoming())
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'status']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'position', 'permissionsCsv', 'linkedUid', 'phone', 'status']);
       allow delete: if isAdmin() && isValidId(inviteId);
     }
 
@@ -430,7 +455,7 @@ service cloud.firestore {
         && isValidTutorInvite(incoming())
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'subjectArea', 'assignedSubjectsCsv', 'linkedUid', 'phone', 'status']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'subjectArea', 'assignedSubjectsCsv', 'position', 'permissionsCsv', 'linkedUid', 'phone', 'status']);
       allow delete: if isAdmin() && isValidId(inviteId);
     }
 

@@ -27,14 +27,18 @@ import {
   Video,
 } from 'lucide-react';
 import {
+  ADMIN_POSITION_PRESETS,
   ASSETS,
   AVAILABLE_SUBJECTS,
   CENTER_CONTACT,
   LEARNER_LEVELS,
   PREVIEW_SESSION,
+  STAFF_PERMISSION_OPTIONS,
+  TUTOR_POSITION_PRESETS,
   buildWhatsAppUrl,
   canLearnerAttendSession,
   formatCurrency,
+  getPermissionLabel,
   getStudentPaidSubjects,
   isTutorAssignedToSession,
   parseSubjectsCsv,
@@ -58,6 +62,7 @@ import {
   saveQuizAttempt,
   seedSampleCenterData,
   submitMobileMoneyPayment,
+  updateAdminInviteRole,
   updateAllCourseFees,
   updateInquiryStatus,
   updateInvoiceStatus,
@@ -66,6 +71,7 @@ import {
   updateStudentFeeStatus,
   updateStudentPaidSubjects,
   updateStudentStatus,
+  updateTutorPositionAndRoles,
   updateTutorSubjects,
   upsertPublicTutor,
   verifyMobileMoneyPayment,
@@ -301,15 +307,40 @@ export function PortalView({
     password: string;
     subjects: string;
   } | null>(null);
+  const [tutorPositionPreset, setTutorPositionPreset] = useState('Subject Tutor');
+  const [tutorCustomPosition, setTutorCustomPosition] = useState('');
+  const [tutorPermissions, setTutorPermissions] = useState<string[]>(
+    TUTOR_POSITION_PRESETS[0].defaultPermissions,
+  );
   const [editingTutorSubjectsId, setEditingTutorSubjectsId] = useState<string | null>(null);
   const [editTutorSubjects, setEditTutorSubjects] = useState<string[]>([]);
+  const [editingTutorRoleId, setEditingTutorRoleId] = useState<string | null>(null);
+  const [editTutorPosition, setEditTutorPosition] = useState('');
+  const [editTutorPermissions, setEditTutorPermissions] = useState<string[]>([]);
   const [oversightTutorId, setOversightTutorId] = useState<string | null>(null);
 
-  // Co-Admin invite form
+  // Director / Co-Admin invite form
   const [showAdminForm, setShowAdminForm] = useState(false);
   const [adminName, setAdminName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPhone, setAdminPhone] = useState('');
+  const [adminPositionPreset, setAdminPositionPreset] = useState('Director');
+  const [adminCustomPosition, setAdminCustomPosition] = useState('');
+  const [adminPermissions, setAdminPermissions] = useState<string[]>(
+    ADMIN_POSITION_PRESETS[0].defaultPermissions,
+  );
+  const [adminCreateLogin, setAdminCreateLogin] = useState(true);
+  const [adminLoginPassword, setAdminLoginPassword] = useState('');
+  const [createdAdminLoginInfo, setCreatedAdminLoginInfo] = useState<{
+    fullName: string;
+    email: string;
+    password: string;
+    position: string;
+    roles: string;
+  } | null>(null);
+  const [editingAdminRoleId, setEditingAdminRoleId] = useState<string | null>(null);
+  const [editAdminPosition, setEditAdminPosition] = useState('');
+  const [editAdminPermissions, setEditAdminPermissions] = useState<string[]>([]);
 
   // WhatsApp announcement draft
   const [announcementText, setAnnouncementText] = useState(
@@ -332,7 +363,7 @@ export function PortalView({
     {id: 'fees', label: 'Fees & MoMo', Icon: CreditCard},
     {id: 'resources', label: 'Resources', Icon: FileText},
     {id: 'inquiries', label: 'Trial Inquiries', Icon: Inbox, adminOnly: true},
-    {id: 'tutors', label: 'Admins & Tutors', Icon: UserPlus, adminOnly: true},
+    {id: 'tutors', label: 'Directors & Tutors', Icon: UserPlus, adminOnly: true},
   ];
 
   const visibleNav = navItems.filter((item) => !item.adminOnly || isAdmin);
@@ -526,24 +557,136 @@ export function PortalView({
     }
   };
 
+  const generateAdminTempPassword = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    const bytes = new Uint8Array(10);
+    crypto.getRandomValues(bytes);
+    const pwd = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    setAdminLoginPassword(pwd);
+  };
+
+  const togglePermissionInList = (list: string[], permId: string): string[] => {
+    if (list.includes(permId)) return list.filter((p) => p !== permId);
+    return [...list, permId];
+  };
+
+  const handleSelectAdminPreset = (presetTitle: string) => {
+    setAdminPositionPreset(presetTitle);
+    const found = ADMIN_POSITION_PRESETS.find((p) => p.title === presetTitle);
+    if (found) {
+      setAdminPermissions([...found.defaultPermissions]);
+    }
+  };
+
+  const handleSelectTutorPreset = (presetTitle: string) => {
+    setTutorPositionPreset(presetTitle);
+    const found = TUTOR_POSITION_PRESETS.find((p) => p.title === presetTitle);
+    if (found) {
+      setTutorRoleTitle(found.title);
+      setTutorPermissions([...found.defaultPermissions]);
+    }
+  };
+
   const handleInviteAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminName.trim() || !adminEmail.trim()) return;
+    const finalPosition =
+      adminPositionPreset === 'Custom'
+        ? adminCustomPosition.trim() || 'Administrator'
+        : adminPositionPreset;
     setActionBusy(true);
     try {
+      let linkedUid: string | undefined;
+      let issuedLogin: {
+        fullName: string;
+        email: string;
+        password: string;
+        position: string;
+        roles: string;
+      } | null = null;
+
+      if (adminCreateLogin) {
+        if (!adminLoginPassword || adminLoginPassword.length < 8) {
+          notify('Please enter or generate a password (at least 8 characters).');
+          setActionBusy(false);
+          return;
+        }
+        const created = await createLearnerAuthAccount({
+          email: adminEmail.trim().toLowerCase(),
+          password: adminLoginPassword,
+          displayName: adminName.trim(),
+        });
+        linkedUid = created.uid;
+        issuedLogin = {
+          fullName: adminName.trim(),
+          email: created.email,
+          password: adminLoginPassword,
+          position: finalPosition,
+          roles: adminPermissions.map(getPermissionLabel).join(', ') || 'Standard Admin',
+        };
+      }
+
       await createAdminInvite({
         fullName: adminName,
         email: adminEmail,
+        position: finalPosition,
+        permissions: adminPermissions,
+        linkedUid,
         phone: adminPhone,
       });
       setAdminName('');
       setAdminEmail('');
       setAdminPhone('');
+      setAdminCustomPosition('');
+      setAdminLoginPassword('');
       setShowAdminForm(false);
+      if (issuedLogin) {
+        setCreatedAdminLoginInfo(issuedLogin);
+      }
       await onRefresh();
-      notify('Co-admin added. They will get admin access once they sign in with that Google email.');
+      notify(
+        issuedLogin
+          ? `${finalPosition} account and password login created.`
+          : `${finalPosition} added. They will get access when they sign in with that Google email.`,
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not add leadership account. Please check the email and try again.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveAdminRole = async (inviteId: string) => {
+    setActionBusy(true);
+    try {
+      await updateAdminInviteRole(
+        inviteId,
+        editAdminPosition.trim() || 'Center Administrator',
+        editAdminPermissions,
+      );
+      setEditingAdminRoleId(null);
+      await onRefresh();
+      notify('Position and role permissions updated.');
     } catch {
-      notify('Could not add co-admin. Please check the email and try again.');
+      notify('Could not update position and roles.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveTutorRole = async (inviteId: string) => {
+    setActionBusy(true);
+    try {
+      await updateTutorPositionAndRoles(
+        inviteId,
+        editTutorPosition.trim() || 'Subject Tutor',
+        editTutorPermissions,
+      );
+      setEditingTutorRoleId(null);
+      await onRefresh();
+      notify('Tutor position and responsibilities updated.');
+    } catch {
+      notify('Could not update tutor position and roles.');
     } finally {
       setActionBusy(false);
     }
@@ -862,11 +1005,18 @@ export function PortalView({
         };
       }
 
+      const finalTutorPosition =
+        tutorPositionPreset === 'Custom'
+          ? tutorCustomPosition.trim() || tutorRoleTitle.trim() || 'Subject Tutor'
+          : tutorPositionPreset;
+
       await createTutorInvite({
         fullName: tutorName,
         email: tutorEmail,
         subjectArea: subjectSummary,
         assignedSubjects: chosenSubjects,
+        position: finalTutorPosition,
+        permissions: tutorPermissions,
         linkedUid,
         phone: tutorPhone,
       });
@@ -875,7 +1025,7 @@ export function PortalView({
         await upsertPublicTutor({
           id: pubId,
           fullName: tutorName,
-          roleTitle: tutorRoleTitle || 'Subject Tutor',
+          roleTitle: finalTutorPosition || tutorRoleTitle || 'Subject Tutor',
           credentials: tutorCredentials,
           subjects: subjectSummary,
           bio: tutorBio,
@@ -890,6 +1040,9 @@ export function PortalView({
       setTutorBio('');
       setTutorPhotoUrl('');
       setTutorLoginPassword('');
+      setTutorCustomPosition('');
+      setTutorPositionPreset('Subject Tutor');
+      setTutorPermissions(TUTOR_POSITION_PRESETS[0].defaultPermissions);
       setTutorAssignedSubjects(['Mathematics']);
       setShowTutorForm(false);
       if (issuedLogin) {
@@ -931,7 +1084,7 @@ export function PortalView({
   };
 
   const currentTabLabel = visibleNav.find((n) => n.id === activeTab)?.label || 'Overview';
-  const roleLabel = isAdmin ? 'Director / Admin' : isStaff ? 'Tutor' : 'Parent / Student';
+  const roleLabel = profile.position || (isAdmin ? 'Director / Admin' : isStaff ? 'Tutor' : 'Parent / Student');
 
   return (
     <div className="min-h-screen bg-[#F9F9F7] flex">
@@ -2840,19 +2993,73 @@ export function PortalView({
             </div>
           )}
 
-          {/* ADMINS & TUTORS TAB (Admin) */}
+          {/* DIRECTORS, POSITIONS & TUTORS TAB (Admin) */}
           {activeTab === 'tutors' && isAdmin && (
             <div className="space-y-6">
-              {/* Co-Admins Section */}
+              {/* Quick Positions & Roles Guide */}
+              <div className="bg-white border border-[#E2E5DE] rounded-lg p-6 space-y-4">
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#13201B]">
+                    Positions &amp; Roles Directory
+                  </h2>
+                  <p className="text-sm text-[#52605A]">
+                    Select a leadership or tutor position below to add someone with that title and pre-filled role permissions—or customize the title and permissions inside the form.
+                  </p>
+                </div>
+                <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {ADMIN_POSITION_PRESETS.slice(0, 4).map((preset) => (
+                    <div key={preset.title} className="bg-[#F9F9F7] border border-[#E2E5DE] rounded-md p-3 flex flex-col justify-between gap-2">
+                      <div className="space-y-1">
+                        <p className="text-xs font-semibold text-[#0F4C3A]">{preset.title}</p>
+                        <p className="text-[11px] text-[#52605A] leading-relaxed">{preset.summary}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSelectAdminPreset(preset.title);
+                          setShowAdminForm(true);
+                          setShowTutorForm(false);
+                        }}
+                        className="self-start text-[11px] font-semibold text-[#0F4C3A] underline underline-offset-4 cursor-pointer"
+                      >
+                        + Add {preset.title}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid sm:grid-cols-3 gap-3 pt-1">
+                  {ADMIN_POSITION_PRESETS.slice(4).map((preset) => (
+                    <div key={preset.title} className="bg-[#F9F9F7] border border-[#E2E5DE] rounded-md p-3 flex flex-col justify-between gap-2">
+                      <div className="space-y-1">
+                        <p className="text-xs font-semibold text-[#13201B]">{preset.title}</p>
+                        <p className="text-[11px] text-[#52605A] leading-relaxed">{preset.summary}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSelectAdminPreset(preset.title);
+                          setShowAdminForm(true);
+                          setShowTutorForm(false);
+                        }}
+                        className="self-start text-[11px] font-semibold text-[#0F4C3A] underline underline-offset-4 cursor-pointer"
+                      >
+                        + Add {preset.title}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Directors & Administrators Section */}
               <div className="space-y-4">
                 <div className="bg-white border border-[#E2E5DE] rounded-lg p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
                     <h2 className="font-serif text-lg font-semibold text-[#13201B] flex items-center gap-2">
                       <ShieldCheck className="w-4 h-4 text-[#0F4C3A]" />
-                      Administrators (Co-Admins)
+                      Directors, Admins &amp; Leadership Roles
                     </h2>
                     <p className="text-sm text-[#52605A]">
-                      Grant full admin access (students, billing, disable/enable, tutors, and inquiries) to a trusted co-admin&apos;s verified Google email. They must sign in with Google using that exact email.
+                      Add a Director, Deputy Director, Academic Coordinator, Head of Department, Bursar, Registrar, or custom position—with customizable roles and optional Email &amp; Password login.
                     </p>
                   </div>
                   <button
@@ -2861,58 +3068,336 @@ export function PortalView({
                     className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <ShieldCheck className="w-4 h-4" />
-                    Add Co-Admin
+                    Add Director / Admin
                   </button>
                 </div>
 
+                {createdAdminLoginInfo && (
+                  <div className="bg-[#E8F0ED] border border-[#0F4C3A]/30 rounded-lg p-5 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-serif text-base font-semibold text-[#13201B]">
+                          {createdAdminLoginInfo.position} Login Created for {createdAdminLoginInfo.fullName}
+                        </h3>
+                        <p className="text-xs text-[#52605A]">
+                          Share these credentials now—for security, the password is not saved anywhere after you close this box.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCreatedAdminLoginInfo(null)}
+                        className="text-xs font-medium text-[#52605A] hover:text-[#13201B] cursor-pointer"
+                      >
+                        Hide &amp; Clear
+                      </button>
+                    </div>
+                    <div className="bg-white border border-[#E2E5DE] rounded-md px-4 py-3 text-xs space-y-1 font-mono text-[#13201B]">
+                      <p><span className="text-[#52605A]">Position:</span> {createdAdminLoginInfo.position}</p>
+                      <p><span className="text-[#52605A]">Email:</span> {createdAdminLoginInfo.email}</p>
+                      <p><span className="text-[#52605A]">Temporary Password:</span> {createdAdminLoginInfo.password}</p>
+                      <p><span className="text-[#52605A]">Roles:</span> {createdAdminLoginInfo.roles}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={`https://wa.me/?text=${encodeURIComponent(
+                          `KingsBridge Tuition Center ${createdAdminLoginInfo.position} Login for ${createdAdminLoginInfo.fullName}\nWebsite: ${window.location.origin}\nEmail: ${createdAdminLoginInfo.email}\nPassword: ${createdAdminLoginInfo.password}\nRoles: ${createdAdminLoginInfo.roles}\n\nTap Sign In / Portal and enter your email and password.`,
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3.5 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C]"
+                      >
+                        Send Login on WhatsApp
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(
+                            `Position: ${createdAdminLoginInfo.position}\nEmail: ${createdAdminLoginInfo.email}\nPassword: ${createdAdminLoginInfo.password}\nRoles: ${createdAdminLoginInfo.roles}`,
+                          );
+                          notify('Login details copied.');
+                        }}
+                        className="px-3.5 py-2 text-xs font-medium border border-[#E2E5DE] bg-white text-[#13201B] rounded-md hover:bg-[#F9F9F7] cursor-pointer"
+                      >
+                        Copy Details
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {showAdminForm && (
-                  <form onSubmit={handleInviteAdmin} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-3 gap-4">
-                    <input required value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Co-Admin full name *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                    <input required type="email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="Verified Google email *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                    <input value={adminPhone} onChange={(e) => setAdminPhone(e.target.value)} placeholder="Phone (+260...)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                    <div className="sm:col-span-3 flex justify-end gap-2">
+                  <form onSubmit={handleInviteAdmin} className="bg-white border border-[#E2E5DE] rounded-lg p-6 space-y-4">
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <input required value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Full name *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                      <input required type="email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="Email address *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-[#52605A]">Position *</label>
+                        <select
+                          value={adminPositionPreset}
+                          onChange={(e) => handleSelectAdminPreset(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white"
+                        >
+                          {ADMIN_POSITION_PRESETS.map((preset) => (
+                            <option key={preset.title} value={preset.title}>
+                              {preset.title}
+                            </option>
+                          ))}
+                          <option value="Custom">Custom Position...</option>
+                        </select>
+                      </div>
+                      {adminPositionPreset === 'Custom' ? (
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-semibold text-[#52605A]">Custom Position Title *</label>
+                          <input
+                            required
+                            value={adminCustomPosition}
+                            onChange={(e) => setAdminCustomPosition(e.target.value)}
+                            placeholder="e.g. Operations Manager, Exam Officer"
+                            className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md"
+                          />
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-semibold text-[#52605A]">Phone (+260...)</label>
+                          <input value={adminPhone} onChange={(e) => setAdminPhone(e.target.value)} placeholder="Phone (+260...)" className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                        </div>
+                      )}
+                      {adminPositionPreset === 'Custom' && (
+                        <input value={adminPhone} onChange={(e) => setAdminPhone(e.target.value)} placeholder="Phone (+260...)" className="sm:col-span-2 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                      )}
+                    </div>
+
+                    <div className="border-t border-[#E2E5DE] pt-3 space-y-2">
+                      <p className="text-xs font-semibold text-[#13201B]">Assign Role &amp; Responsibilities</p>
+                      <div className="grid sm:grid-cols-2 gap-2">
+                        {STAFF_PERMISSION_OPTIONS.map((perm) => {
+                          const checked = adminPermissions.includes(perm.id);
+                          return (
+                            <label
+                              key={perm.id}
+                              className={`flex items-start gap-2.5 p-2.5 rounded-md border text-xs cursor-pointer transition-colors ${
+                                checked
+                                  ? 'bg-[#E8F0ED] border-[#0F4C3A]/35 text-[#13201B]'
+                                  : 'bg-[#F9F9F7] border-[#E2E5DE] text-[#52605A]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => setAdminPermissions((prev) => togglePermissionInList(prev, perm.id))}
+                                className="mt-0.5 accent-[#0F4C3A]"
+                              />
+                              <span>
+                                <span className="font-semibold block">{perm.label}</span>
+                                <span className="text-[11px] text-[#52605A]">{perm.description}</span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-[#E2E5DE] pt-3 space-y-3">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#13201B] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={adminCreateLogin}
+                          onChange={(e) => setAdminCreateLogin(e.target.checked)}
+                          className="accent-[#0F4C3A]"
+                        />
+                        Create portal login (Email &amp; Password)
+                      </label>
+                      {adminCreateLogin ? (
+                        <div className="grid sm:grid-cols-3 gap-3">
+                          <input
+                            type="text"
+                            value={adminLoginPassword}
+                            onChange={(e) => setAdminLoginPassword(e.target.value)}
+                            placeholder="Temporary password (min 8 chars)"
+                            minLength={8}
+                            required={adminCreateLogin}
+                            className="sm:col-span-2 px-3 py-2 text-sm font-mono border border-[#E2E5DE] rounded-md"
+                          />
+                          <button
+                            type="button"
+                            onClick={generateAdminTempPassword}
+                            className="px-3 py-2 text-xs font-medium border border-[#0F4C3A] text-[#0F4C3A] rounded-md hover:bg-[#E8F0ED] cursor-pointer"
+                          >
+                            Generate Password
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#52605A]">
+                          Leave unchecked if this person will sign in with their verified Google account.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex justify-end gap-2">
                       <button type="button" onClick={() => setShowAdminForm(false)} className="px-3 py-2 text-xs text-[#52605A] cursor-pointer">Cancel</button>
-                      <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer">Grant Admin Access</button>
+                      <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer">
+                        {actionBusy
+                          ? 'Saving...'
+                          : adminCreateLogin
+                            ? `Create ${adminPositionPreset === 'Custom' ? adminCustomPosition.trim() || 'Position' : adminPositionPreset} & Login`
+                            : `Save ${adminPositionPreset === 'Custom' ? adminCustomPosition.trim() || 'Position' : adminPositionPreset}`}
+                      </button>
                     </div>
                   </form>
                 )}
 
                 <div className="bg-white border border-[#E2E5DE] rounded-lg divide-y divide-[#E2E5DE]">
                   <div className="px-5 py-3 bg-[#F9F9F7] border-b border-[#E2E5DE]">
-                    <h3 className="text-xs font-semibold text-[#52605A]">Authorized Admins &amp; Directors (Full Access to Every Tutor&apos;s Work)</h3>
+                    <h3 className="text-xs font-semibold text-[#52605A]">Authorized Directors &amp; Leadership Team</h3>
                   </div>
-                  <div className="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <p className="text-sm font-semibold text-[#13201B]">{CENTER_CONTACT.founderFullName}</p>
-                      <p className="text-xs text-[#52605A]">{ADMIN_EMAIL} · Center Director · Full access to all tutors&apos; classes, attendance, grades &amp; resources</p>
+                  <div className="p-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-[#13201B]">{CENTER_CONTACT.founderFullName}</p>
+                        <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#0F4C3A] text-white rounded">
+                          Director / Owner
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#52605A]">
+                        {ADMIN_EMAIL} · Full access to every tutor&apos;s work, staff, learners, billing &amp; website
+                      </p>
                     </div>
-                    <span className="text-xs font-semibold text-[#0F4C3A]">Director / Owner</span>
+                    <span className="text-xs font-semibold text-[#0F4C3A]">Primary Owner</span>
                   </div>
-                  {adminInvites.map((a) => (
-                    <div key={a.id} className="p-4 flex items-center justify-between gap-4">
-                      <div>
-                        <p className="text-sm font-semibold text-[#13201B]">{a.fullName}</p>
-                        <p className="text-xs text-[#52605A]">
-                          {a.email}{a.phone ? ` · ${a.phone}` : ''} · Full oversight of all tutors&apos; work
-                        </p>
+                  {adminInvites.map((a) => {
+                    const isEditingAdmin = editingAdminRoleId === a.id;
+                    const posLabel = a.position || 'Director / Admin';
+                    const roleIds = a.permissions || ADMIN_POSITION_PRESETS[0].defaultPermissions;
+                    return (
+                      <div key={a.id} className="p-4 space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-semibold text-[#13201B]">{a.fullName}</p>
+                              <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#E8F0ED] text-[#0F4C3A] border border-[#0F4C3A]/15 rounded">
+                                {posLabel}
+                              </span>
+                              <span className="px-1.5 py-0.5 text-[10px] font-medium border border-[#E2E5DE] bg-[#F9F9F7] text-[#52605A] rounded">
+                                {a.linkedUid ? 'Password Login' : 'Google Sign-In'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#52605A]">
+                              {a.email}{a.phone ? ` · ${a.phone}` : ''}
+                            </p>
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {roleIds.length === 0 ? (
+                                <span className="text-[10px] text-[#9C7125]">No specific role permissions checked</span>
+                              ) : (
+                                roleIds.map((permId) => (
+                                  <span key={permId} className="px-1.5 py-0.5 text-[10px] font-medium bg-[#F9F9F7] border border-[#E2E5DE] text-[#52605A] rounded">
+                                    {getPermissionLabel(permId)}
+                                  </span>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isEditingAdmin) {
+                                  setEditingAdminRoleId(null);
+                                } else {
+                                  setEditingAdminRoleId(a.id);
+                                  setEditAdminPosition(posLabel);
+                                  setEditAdminPermissions([...roleIds]);
+                                }
+                              }}
+                              className="px-2.5 py-1 text-xs font-medium border border-[#0F4C3A]/35 text-[#0F4C3A] rounded hover:bg-[#E8F0ED] cursor-pointer whitespace-nowrap"
+                            >
+                              {isEditingAdmin ? 'Close' : 'Edit Position & Roles'}
+                            </button>
+                            <span className="text-xs font-medium text-[#0F4C3A]">{a.status}</span>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${a.fullName}`}
+                              onClick={async () => {
+                                await deleteAdminInvite(a.id);
+                                await onRefresh();
+                                notify(`${posLabel} removed.`);
+                              }}
+                              className="text-[#52605A] hover:text-[#B42318] p-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditingAdmin && (
+                          <div className="bg-[#F9F9F7] border border-[#E2E5DE] rounded-md p-3 space-y-3">
+                            <div className="grid sm:grid-cols-2 gap-3">
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-semibold text-[#52605A]">Position Title</label>
+                                <input
+                                  value={editAdminPosition}
+                                  onChange={(e) => setEditAdminPosition(e.target.value)}
+                                  placeholder="e.g. Director, Deputy Director, Bursar"
+                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E2E5DE] rounded"
+                                />
+                              </div>
+                              <div className="flex flex-wrap items-end gap-1">
+                                {ADMIN_POSITION_PRESETS.slice(0, 4).map((p) => (
+                                  <button
+                                    key={p.title}
+                                    type="button"
+                                    onClick={() => {
+                                      setEditAdminPosition(p.title);
+                                      setEditAdminPermissions([...p.defaultPermissions]);
+                                    }}
+                                    className="px-2 py-1 text-[10px] font-medium border border-[#E2E5DE] bg-white rounded hover:border-[#0F4C3A] cursor-pointer"
+                                  >
+                                    {p.title}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="grid sm:grid-cols-2 gap-1.5">
+                              {STAFF_PERMISSION_OPTIONS.map((perm) => {
+                                const checked = editAdminPermissions.includes(perm.id);
+                                return (
+                                  <label
+                                    key={perm.id}
+                                    className="flex items-center gap-2 text-xs text-[#13201B] cursor-pointer"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setEditAdminPermissions((prev) => togglePermissionInList(prev, perm.id))
+                                      }
+                                      className="accent-[#0F4C3A]"
+                                    />
+                                    <span>{perm.label}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => void handleSaveAdminRole(a.id)}
+                                className="px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C] cursor-pointer"
+                              >
+                                Save Position &amp; Roles
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingAdminRoleId(null)}
+                                className="px-2 py-1.5 text-xs text-[#52605A] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-xs font-medium text-[#0F4C3A]">{a.status}</span>
-                        <button
-                          type="button"
-                          aria-label={`Remove admin ${a.fullName}`}
-                          onClick={async () => {
-                            await deleteAdminInvite(a.id);
-                            await onRefresh();
-                            notify('Co-admin invite removed.');
-                          }}
-                          className="text-[#52605A] hover:text-[#B42318] p-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -2921,7 +3406,7 @@ export function PortalView({
                 <div className="space-y-1">
                   <h2 className="font-serif text-lg font-semibold text-[#13201B]">Tutor Accounts &amp; Logins</h2>
                   <p className="text-sm text-[#52605A]">
-                    Add a tutor with an Email &amp; Password login (or verified Google email) and assign their subjects. The Director / Admin can access and manage every tutor&apos;s classes, attendance, grades, and resources.
+                    Add a tutor with a position (Subject Tutor, Senior Tutor, Head of Department, etc.), role responsibilities, assigned subjects, and Email &amp; Password login. The Director / Admin can access every tutor&apos;s work.
                   </p>
                 </div>
                 <button
@@ -2988,9 +3473,43 @@ export function PortalView({
               {showTutorForm && (
                 <form onSubmit={handleInviteTutor} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-2 gap-4">
                   <input required value={tutorName} onChange={(e) => setTutorName(e.target.value)} placeholder="Tutor full name *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input required type="email" value={tutorEmail} onChange={(e) => setTutorEmail(e.target.value)} placeholder="Tutor Google email *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input value={tutorRoleTitle} onChange={(e) => setTutorRoleTitle(e.target.value)} placeholder="Role (e.g. Sciences Tutor)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input value={tutorPhone} onChange={(e) => setTutorPhone(e.target.value)} placeholder="Phone (+260...)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                  <input required type="email" value={tutorEmail} onChange={(e) => setTutorEmail(e.target.value)} placeholder="Tutor email *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-[#52605A]">Tutor Position</label>
+                    <select
+                      value={tutorPositionPreset}
+                      onChange={(e) => handleSelectTutorPreset(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white"
+                    >
+                      {TUTOR_POSITION_PRESETS.map((preset) => (
+                        <option key={preset.title} value={preset.title}>
+                          {preset.title}
+                        </option>
+                      ))}
+                      <option value="Custom">Custom Position...</option>
+                    </select>
+                  </div>
+                  {tutorPositionPreset === 'Custom' ? (
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-[#52605A]">Custom Position Title *</label>
+                      <input
+                        required
+                        value={tutorCustomPosition}
+                        onChange={(e) => setTutorCustomPosition(e.target.value)}
+                        placeholder="e.g. Weekend Maths Specialist"
+                        className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md"
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-[#52605A]">Phone (+260...)</label>
+                      <input value={tutorPhone} onChange={(e) => setTutorPhone(e.target.value)} placeholder="Phone (+260...)" className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                    </div>
+                  )}
+                  {tutorPositionPreset === 'Custom' && (
+                    <input value={tutorPhone} onChange={(e) => setTutorPhone(e.target.value)} placeholder="Phone (+260...)" className="sm:col-span-2 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                  )}
+
                   <div className="sm:col-span-2 space-y-2 border-t border-[#E2E5DE] pt-3">
                     <p className="text-xs font-semibold text-[#13201B]">Assign Subjects to this Tutor</p>
                     <div className="flex flex-wrap gap-1.5">
@@ -3013,6 +3532,39 @@ export function PortalView({
                       })}
                     </div>
                   </div>
+
+                  <div className="sm:col-span-2 space-y-2 border-t border-[#E2E5DE] pt-3">
+                    <p className="text-xs font-semibold text-[#13201B]">Tutor Role &amp; Responsibilities</p>
+                    <div className="grid sm:grid-cols-2 gap-1.5">
+                      {STAFF_PERMISSION_OPTIONS.filter((p) =>
+                        ['oversight_tutors', 'manage_schedule', 'manage_grades', 'manage_resources', 'manage_students'].includes(p.id),
+                      ).map((perm) => {
+                        const checked = tutorPermissions.includes(perm.id);
+                        return (
+                          <label
+                            key={perm.id}
+                            className={`flex items-start gap-2 p-2 rounded border text-xs cursor-pointer ${
+                              checked
+                                ? 'bg-[#E8F0ED] border-[#0F4C3A]/35 text-[#13201B]'
+                                : 'bg-[#F9F9F7] border-[#E2E5DE] text-[#52605A]'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => setTutorPermissions((prev) => togglePermissionInList(prev, perm.id))}
+                              className="mt-0.5 accent-[#0F4C3A]"
+                            />
+                            <span>
+                              <span className="font-semibold block">{perm.label}</span>
+                              <span className="text-[11px] text-[#52605A]">{perm.description}</span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <input value={tutorCredentials} onChange={(e) => setTutorCredentials(e.target.value)} placeholder="Qualification (e.g. BSc Ed, UNZA)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <input value={tutorPhotoUrl} onChange={(e) => setTutorPhotoUrl(e.target.value)} placeholder="Optional photo URL (https://...)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <textarea rows={2} value={tutorBio} onChange={(e) => setTutorBio(e.target.value)} placeholder="Short tutor bio shown on the public website" className="sm:col-span-2 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
@@ -3066,20 +3618,26 @@ export function PortalView({
 
               <div className="bg-white border border-[#E2E5DE] rounded-lg divide-y divide-[#E2E5DE]">
                 <div className="px-5 py-3 bg-[#F9F9F7] border-b border-[#E2E5DE]">
-                  <h3 className="text-xs font-semibold text-[#52605A]">Private Tutor Login Allowlist &amp; Assigned Subjects</h3>
+                  <h3 className="text-xs font-semibold text-[#52605A]">Private Tutor Login Allowlist, Positions &amp; Assigned Subjects</h3>
                 </div>
                 {tutorInvites.length === 0 ? (
-                  <p className="p-6 text-sm text-[#52605A]">No additional tutor logins added yet. Add a tutor&apos;s Google email above.</p>
+                  <p className="p-6 text-sm text-[#52605A]">No additional tutor logins added yet. Add a tutor above.</p>
                 ) : (
                   tutorInvites.map((t) => {
                     const assigned = t.assignedSubjects || parseSubjectsCsv(t.subjectArea);
+                    const tutorPos = t.position || 'Subject Tutor';
+                    const tutorPerms = t.permissions || TUTOR_POSITION_PRESETS[0].defaultPermissions;
                     const isEditing = editingTutorSubjectsId === t.id;
+                    const isEditingRole = editingTutorRoleId === t.id;
                     return (
                       <div key={t.id} className="p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-4">
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <p className="text-sm font-semibold text-[#13201B]">{t.fullName}</p>
+                              <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#FDF8EE] text-[#9C7125] border border-[#9C7125]/25 rounded">
+                                {tutorPos}
+                              </span>
                               <span className="px-1.5 py-0.5 text-[10px] font-medium border border-[#E2E5DE] bg-[#F9F9F7] text-[#52605A] rounded">
                                 {t.linkedUid ? 'Password Login' : 'Google Sign-In'}
                               </span>
@@ -3104,7 +3662,7 @@ export function PortalView({
                               )}
                             </div>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => setOversightTutorId(oversightTutorId === t.id ? null : t.id)}
@@ -3115,10 +3673,27 @@ export function PortalView({
                             <button
                               type="button"
                               onClick={() => {
+                                if (isEditingRole) {
+                                  setEditingTutorRoleId(null);
+                                } else {
+                                  setEditingTutorRoleId(t.id);
+                                  setEditingTutorSubjectsId(null);
+                                  setEditTutorPosition(tutorPos);
+                                  setEditTutorPermissions([...tutorPerms]);
+                                }
+                              }}
+                              className="px-2.5 py-1 text-xs font-medium border border-[#E2E5DE] text-[#13201B] rounded hover:bg-[#F1F2EE] cursor-pointer whitespace-nowrap"
+                            >
+                              {isEditingRole ? 'Close Role' : 'Position & Roles'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
                                 if (isEditing) {
                                   setEditingTutorSubjectsId(null);
                                 } else {
                                   setEditingTutorSubjectsId(t.id);
+                                  setEditingTutorRoleId(null);
                                   setEditTutorSubjects(assigned);
                                 }
                               }}
@@ -3140,6 +3715,74 @@ export function PortalView({
                             </button>
                           </div>
                         </div>
+
+                        {isEditingRole && (
+                          <div className="bg-[#F9F9F7] border border-[#E2E5DE] rounded-md p-3 space-y-3">
+                            <div className="grid sm:grid-cols-2 gap-3">
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-semibold text-[#52605A]">Tutor Position</label>
+                                <input
+                                  value={editTutorPosition}
+                                  onChange={(e) => setEditTutorPosition(e.target.value)}
+                                  placeholder="e.g. Senior Tutor, Head of Department"
+                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E2E5DE] rounded"
+                                />
+                              </div>
+                              <div className="flex flex-wrap items-end gap-1">
+                                {TUTOR_POSITION_PRESETS.slice(0, 4).map((p) => (
+                                  <button
+                                    key={p.title}
+                                    type="button"
+                                    onClick={() => {
+                                      setEditTutorPosition(p.title);
+                                      setEditTutorPermissions([...p.defaultPermissions]);
+                                    }}
+                                    className="px-2 py-1 text-[10px] font-medium border border-[#E2E5DE] bg-white rounded hover:border-[#0F4C3A] cursor-pointer"
+                                  >
+                                    {p.title}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="grid sm:grid-cols-2 gap-1.5">
+                              {STAFF_PERMISSION_OPTIONS.filter((p) =>
+                                ['oversight_tutors', 'manage_schedule', 'manage_grades', 'manage_resources', 'manage_students'].includes(p.id),
+                              ).map((perm) => {
+                                const checked = editTutorPermissions.includes(perm.id);
+                                return (
+                                  <label key={perm.id} className="flex items-center gap-2 text-xs text-[#13201B] cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setEditTutorPermissions((prev) => togglePermissionInList(prev, perm.id))
+                                      }
+                                      className="accent-[#0F4C3A]"
+                                    />
+                                    <span>{perm.label}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => void handleSaveTutorRole(t.id)}
+                                className="px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C] cursor-pointer"
+                              >
+                                Save Position &amp; Roles
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingTutorRoleId(null)}
+                                className="px-2 py-1.5 text-xs text-[#52605A] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                         {isEditing && (
                           <div className="bg-[#F9F9F7] border border-[#E2E5DE] rounded-md p-3 space-y-2.5">

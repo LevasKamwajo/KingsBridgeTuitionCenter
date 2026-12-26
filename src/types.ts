@@ -11,12 +11,23 @@ export type ResourceKind = 'Worksheet' | 'Lesson Notes' | 'Recording' | 'Past Pa
 export type MobileMoneyNetwork = 'MTN MoMo' | 'Airtel Money' | 'Zamtel Kwacha';
 export type PaymentStatus = 'Submitted' | 'Verified' | 'Rejected';
 
+export type StaffPermissionId =
+  | 'oversight_tutors'
+  | 'manage_staff'
+  | 'manage_students'
+  | 'manage_billing'
+  | 'manage_schedule'
+  | 'manage_grades'
+  | 'manage_resources'
+  | 'manage_inquiries';
+
 export interface UserProfile {
   id: string;
   uid: string;
   displayName: string;
   email: string;
   role: UserRole;
+  position?: string;
 }
 
 export interface Course {
@@ -140,6 +151,8 @@ export interface TutorInvite {
   fullName: string;
   subjectArea: string;
   assignedSubjects?: string[];
+  position?: string;
+  permissions?: string[];
   linkedUid?: string;
   phone: string;
   status: 'Active' | 'Invited';
@@ -149,6 +162,9 @@ export interface AdminInvite {
   id: string;
   email: string;
   fullName: string;
+  position?: string;
+  permissions?: string[];
+  linkedUid?: string;
   phone: string;
   status: 'Active' | 'Invited';
 }
