@@ -35,11 +35,36 @@ export interface WebRtcSignalDoc {
   createdAt: number;
 }
 
+// Public STUN + Open Relay TURN servers so WebRTC works across mobile CGNAT/Symmetric NAT
+// (MTN, Airtel, Zamtel, school/office Wi-Fi). For guaranteed high-volume uptime, swap these
+// credentials with a dedicated Metered or Cloudflare TURN account.
 export const ICE_SERVERS: RTCConfiguration = {
+  iceCandidatePoolSize: 2,
   iceServers: [
     {urls: 'stun:stun.l.google.com:19302'},
     {urls: 'stun:stun1.l.google.com:19302'},
     {urls: 'stun:stun2.l.google.com:19302'},
+    {urls: 'stun:openrelay.metered.ca:80'},
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
 };
 
@@ -177,7 +202,7 @@ export async function deleteWebRtcSignal(rawRoomId: string, signalId: string): P
   }
 }
 
-export function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 2500): Promise<void> {
+export function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 4500): Promise<void> {
   if (pc.iceGatheringState === 'complete') {
     return Promise.resolve();
   }

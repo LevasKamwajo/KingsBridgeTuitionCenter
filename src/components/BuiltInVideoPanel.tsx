@@ -85,10 +85,12 @@ function RemoteVideoTile({
   tile,
   speakerMuted,
   isFeatured = false,
+  onSwitchToJitsi,
 }: {
   tile: RemoteTile;
   speakerMuted: boolean;
   isFeatured?: boolean;
+  onSwitchToJitsi?: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -135,15 +137,25 @@ function RemoteVideoTile({
             {tile.name.trim().slice(0, 1).toUpperCase() || 'T'}
           </div>
           <p className="text-sm font-semibold text-white/95">{tile.name}</p>
-          <p className="text-xs text-white/65">
+          <p className="text-xs text-white/65 max-w-xs">
             {tile.connState === 'connected'
               ? tile.audioOnly
                 ? 'Live voice broadcast'
                 : 'Camera paused'
               : tile.connState === 'failed'
-                ? 'Connection blocked by network — tap Reconnect or try Jitsi Backup'
+                ? 'Connection blocked by your network. Tap Reconnect or switch to Relay Video.'
                 : 'Connecting live stream...'}
           </p>
+          {tile.connState === 'failed' && onSwitchToJitsi && (
+            <button
+              type="button"
+              onClick={onSwitchToJitsi}
+              className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded-lg hover:bg-[#14634C] cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Try Relay Video (Jitsi Backup)
+            </button>
+          )}
         </div>
       )}
       <audio ref={audioRef} autoPlay playsInline muted={speakerMuted} className="hidden" />
@@ -294,17 +306,38 @@ export function BuiltInVideoPanel({
 
       pc.ontrack = (event) => {
         if (event.streams && event.streams[0]) {
-          remoteStreamsRef.current.set(peerUid, event.streams[0]);
+          // Clone into a fresh MediaStream so React reliably re-binds audio/video elements
+          // when subsequent tracks (e.g. video after audio) arrive on the same stream.
+          remoteStreamsRef.current.set(peerUid, new MediaStream(event.streams[0].getTracks()));
         } else {
           remoteStream.addTrack(event.track);
-          remoteStreamsRef.current.set(peerUid, remoteStream);
+          remoteStreamsRef.current.set(peerUid, new MediaStream(remoteStream.getTracks()));
         }
         syncTiles();
       };
 
-      pc.onconnectionstatechange = () => {
-        peerStatesRef.current.set(peerUid, pc.connectionState);
+      const updatePeerState = (rawState: string) => {
+        const normalized =
+          rawState === 'completed'
+            ? 'connected'
+            : rawState === 'checking' || rawState === 'new'
+              ? 'connecting'
+              : rawState;
+        peerStatesRef.current.set(peerUid, normalized);
         syncTiles();
+      };
+
+      pc.onconnectionstatechange = () => {
+        updatePeerState(pc.connectionState);
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        const iceState = pc.iceConnectionState;
+        if (iceState === 'failed' || iceState === 'connected' || iceState === 'completed') {
+          updatePeerState(iceState);
+        } else if (pc.connectionState !== 'connected') {
+          updatePeerState(iceState);
+        }
       };
 
       peersRef.current.set(peerUid, pc);
@@ -324,7 +357,7 @@ export function BuiltInVideoPanel({
           offerToReceiveVideo: true,
         });
         await pc.setLocalDescription(offer);
-        await waitForIceGathering(pc, 2500);
+        await waitForIceGathering(pc, 4500);
         const finalSdp = pc.localDescription?.sdp || offer.sdp || '';
         await sendWebRtcSignal(roomId, {
           fromUid: userId,
@@ -361,7 +394,7 @@ export function BuiltInVideoPanel({
           await pc.setRemoteDescription({type: 'offer', sdp: sig.sdp});
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          await waitForIceGathering(pc, 2500);
+          await waitForIceGathering(pc, 4500);
           const finalSdp = pc.localDescription?.sdp || answer.sdp || '';
           await sendWebRtcSignal(roomId, {
             fromUid: userId,
@@ -686,10 +719,10 @@ export function BuiltInVideoPanel({
   const handleReconnect = () => {
     offeredToRef.current.clear();
     peerMetaRef.current.forEach((peer) => {
-      if (peer.uid !== userId && userId > peer.uid) {
-        closePeer(peer.uid);
-        void sendOfferTo(peer);
-      }
+      if (peer.uid === userId) return;
+      if (watchOnlyRef.current && !isBroadcastingPeer(peer)) return;
+      closePeer(peer.uid);
+      void sendOfferTo(peer);
     });
   };
 
@@ -931,7 +964,7 @@ export function BuiltInVideoPanel({
         /* Learner Watch-Only View: Big featured teacher stage */
         <div className="flex-1 flex flex-col justify-between p-3 sm:p-4 gap-3">
           {featuredHostTile ? (
-            <RemoteVideoTile tile={featuredHostTile} speakerMuted={speakerMuted} isFeatured />
+            <RemoteVideoTile tile={featuredHostTile} speakerMuted={speakerMuted} isFeatured onSwitchToJitsi={onSwitchToJitsi} />
           ) : (
             <div className="flex-1 min-h-[300px] bg-[#0D1713] border border-white/10 rounded-lg flex flex-col items-center justify-center p-6 text-center space-y-3">
               <div className="w-14 h-14 rounded-full bg-[#0F4C3A]/40 border border-white/15 flex items-center justify-center text-white/80">
@@ -979,7 +1012,7 @@ export function BuiltInVideoPanel({
           <div className="flex-1 flex flex-col gap-3">
             {showRemoteAsMainStage && featuredHostTile ? (
               <div className="relative flex-1 flex flex-col">
-                <RemoteVideoTile tile={featuredHostTile} speakerMuted={speakerMuted} isFeatured />
+                <RemoteVideoTile tile={featuredHostTile} speakerMuted={speakerMuted} isFeatured onSwitchToJitsi={onSwitchToJitsi} />
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#0D1713] border border-white/10 text-xs text-white/85">
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     <span
@@ -1041,7 +1074,7 @@ export function BuiltInVideoPanel({
             {gridTiles.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
                 {gridTiles.map((tile) => (
-                  <RemoteVideoTile key={tile.uid} tile={tile} speakerMuted={speakerMuted} />
+                  <RemoteVideoTile key={tile.uid} tile={tile} speakerMuted={speakerMuted} onSwitchToJitsi={onSwitchToJitsi} />
                 ))}
               </div>
             )}
