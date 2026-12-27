@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {onAuthStateChanged, signInWithPopup, signOut} from 'firebase/auth';
 import {
   auth,
@@ -70,6 +70,7 @@ export default function App() {
   const [myPermissions, setMyPermissions] = useState<string[]>([]);
   const [activeSession, setActiveSession] = useState<ClassSession>(PREVIEW_SESSION);
   const [classroomStageMode, setClassroomStageMode] = useState<'whiteboard' | 'video'>('whiteboard');
+  const pendingLiveLinkRef = useRef<{roomId: string; subject: string; title: string} | null>(null);
 
   useEffect(() => {
     void testConnection();
@@ -79,8 +80,32 @@ export default function App() {
     void fetchPublicTutors().then((remote) => {
       setPublicTutors(remote);
     });
-    const requestedView = new URLSearchParams(window.location.search).get('view');
-    if (requestedView === 'quizzes') {
+    const params = new URLSearchParams(window.location.search);
+    const requestedView = params.get('view');
+    const rawRoom = (params.get('room') || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    if (requestedView === 'live' && rawRoom) {
+      const subject = (params.get('subject') || 'Live Class').slice(0, 60);
+      const title = (params.get('title') || `${subject} Live Class`).slice(0, 120);
+      pendingLiveLinkRef.current = {roomId: rawRoom, subject, title};
+      setActiveSession({
+        id: `instant-${rawRoom}`,
+        courseId: 'live-shared',
+        courseTitle: title,
+        subject,
+        tutorName: 'KingsBridge Tutor',
+        dateLabel: 'Live Now',
+        startTime: 'Now',
+        endTime: 'Live',
+        mode: 'Online Live',
+        roomId: rawRoom,
+        meetingProvider: 'Jitsi Built-In',
+        meetingUrl: '',
+        status: 'Live',
+        visibility: 'enrolled',
+      });
+      setClassroomStageMode('video');
+      setView('classroom');
+    } else if (requestedView === 'quizzes') {
       setView('quizzes');
     } else if (requestedView === 'portal') {
       setView('portal');
@@ -122,6 +147,40 @@ export default function App() {
         setPublicTutors(data.publicTutors);
       } else {
         void fetchPublicTutors().then(setPublicTutors);
+      }
+
+      // If user arrived via a shared ?view=live&room=... link, open that exact room directly after sign-in
+      const pending = pendingLiveLinkRef.current;
+      if (pending) {
+        pendingLiveLinkRef.current = null;
+        const matched = data.sessions.find((s) => s.roomId === pending.roomId);
+        const targetSession: ClassSession = matched || {
+          id: `instant-${pending.roomId}`,
+          courseId: 'live-shared',
+          courseTitle: pending.title,
+          subject: pending.subject,
+          tutorName: 'KingsBridge Tutor',
+          dateLabel: 'Live Now',
+          startTime: 'Now',
+          endTime: 'Live',
+          mode: 'Online Live',
+          roomId: pending.roomId,
+          meetingProvider: 'Jitsi Built-In',
+          meetingUrl: '',
+          status: 'Live',
+          visibility: 'enrolled',
+        };
+        if (staffFlag || canLearnerAttendSession(targetSession, data.students, staffFlag)) {
+          setAuthError('');
+          setActiveSession(targetSession);
+          setClassroomStageMode('video');
+          setView('classroom');
+        } else {
+          setAuthError(
+            `Access locked: You have not paid for ${targetSession.subject} (${targetSession.courseTitle}). Go to Fees & MoMo to pay K100/month and unlock this subject.`,
+          );
+          setView('portal');
+        }
       }
     } catch (err) {
       console.error('Portal load error:', err);
@@ -175,13 +234,13 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     setAuthError('');
     await signInWithPopup(auth, googleProvider);
-    setView('portal');
+    if (!pendingLiveLinkRef.current) setView('portal');
   };
 
   const handleEmailSignIn = async (email: string, password: string) => {
     setAuthError('');
     await signInWithEmail(email, password);
-    setView('portal');
+    if (!pendingLiveLinkRef.current) setView('portal');
   };
 
   const handleResetPassword = async (email: string) => {
@@ -254,7 +313,13 @@ export default function App() {
           userId={profile?.uid || 'guest-visitor'}
           userName={profile?.displayName || 'Guest Learner'}
           userRole={profile ? (profile.position || (isAdmin ? 'Director / Admin' : isStaff ? 'Tutor' : 'Student / Parent')) : 'Visitor'}
-          onBack={() => setView(profile ? 'portal' : 'public')}
+          onBack={() => {
+            pendingLiveLinkRef.current = null;
+            if (window.location.search) {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+            setView(profile ? 'portal' : 'public');
+          }}
           onSignOut={profile ? handleSignOut : undefined}
           isAuthenticated={Boolean(profile)}
           isStaff={isStaff}
@@ -262,6 +327,7 @@ export default function App() {
           onLogAttendance={profile ? handleClassroomAttendance : undefined}
           onStartLiveClass={isStaff ? () => handleSetActiveSessionStatus('Live') : undefined}
           onEndLiveClass={isStaff ? () => handleSetActiveSessionStatus('Completed') : undefined}
+          onSignIn={!profile ? handleOpenSignIn : undefined}
           initialStageMode={classroomStageMode}
         />
       ) : view === 'quizzes' ? (

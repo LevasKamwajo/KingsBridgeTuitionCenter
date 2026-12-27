@@ -53,6 +53,7 @@ interface BuiltInVideoPanelProps {
   onCallStateChange?: (state: VideoCallState) => void;
   onStartLiveClass?: () => Promise<void> | void;
   onEndLiveClass?: () => Promise<void> | void;
+  onSignIn?: () => void;
 }
 
 interface RemoteTile {
@@ -208,6 +209,7 @@ export function BuiltInVideoPanel({
   onCallStateChange,
   onStartLiveClass,
   onEndLiveClass,
+  onSignIn,
 }: BuiltInVideoPanelProps) {
   const [inCall, setInCall] = useState(false);
   const [watchOnly, setWatchOnly] = useState(false);
@@ -804,15 +806,21 @@ export function BuiltInVideoPanel({
     ? activeRemoteTiles.filter((t) => t.uid !== featuredHostTile?.uid)
     : activeRemoteTiles;
 
-  const portalLink = `${window.location.origin}${window.location.pathname}`;
+  const liveParams = new URLSearchParams({
+    view: 'live',
+    room: roomId,
+    subject,
+    title: courseTitle,
+  });
+  const liveInviteUrl = `${window.location.origin}${window.location.pathname}?${liveParams.toString()}`;
   const whatsappInviteUrl = buildWhatsAppUrl(
-    `LIVE NOW at KingsBridge Tuition Center — ${subject} (${courseTitle})!\nSign in at ${portalLink} and tap Watch Live in room "${roomId}".`,
+    `LIVE NOW at KingsBridge Tuition Center — ${subject} (${courseTitle})!\nTap to join the live class:\n${liveInviteUrl}`,
   );
 
   const handleCopyInvite = async () => {
     try {
       await navigator.clipboard.writeText(
-        `LIVE NOW — KingsBridge ${subject} (${courseTitle})\nOpen: ${portalLink}\nRoom: ${roomId}`,
+        `LIVE NOW — KingsBridge ${subject} (${courseTitle})\nJoin live: ${liveInviteUrl}`,
       );
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 2400);
@@ -894,7 +902,43 @@ export function BuiltInVideoPanel({
               {isStaff || liveBroadcasters.length > 0 ? <Radio className="w-7 h-7" /> : <Video className="w-7 h-7" />}
             </div>
 
-            {liveBroadcasters.length > 0 ? (
+            {!isAuthenticated ? (
+              <>
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-[#B42318] text-white rounded">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    Live Class Link
+                  </div>
+                  <h2 className="font-serif text-2xl font-semibold text-[#13201B]">Join {subject} Live</h2>
+                  <p className="text-sm text-[#52605A]">
+                    Sign in to enter <strong className="text-[#13201B]">{courseTitle}</strong> directly and watch your tutor live.
+                  </p>
+                </div>
+                <div className="space-y-2.5 pt-1">
+                  {onSignIn ? (
+                    <button
+                      type="button"
+                      onClick={onSignIn}
+                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-[#B42318] text-white rounded-lg hover:bg-[#912018] cursor-pointer"
+                    >
+                      <Video className="w-4 h-4" />
+                      Sign In &amp; Join Live Class
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={onSwitchToJitsi}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold border border-[#E2E5DE] text-[#13201B] bg-[#F9F9F7] rounded-lg hover:bg-[#F1F2EE] cursor-pointer"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    Try Relay Video (Jitsi Backup)
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#52605A] leading-relaxed">
+                  After signing in, you will stay right here in this live room — no need to search on the home page.
+                </p>
+              </>
+            ) : liveBroadcasters.length > 0 ? (
               <>
                 <div className="space-y-1.5">
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-[#B42318] text-white rounded">

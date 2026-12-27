@@ -61,6 +61,7 @@ interface LiveClassroomViewProps {
   isAdmin?: boolean;
   onStartLiveClass?: () => Promise<void> | void;
   onEndLiveClass?: () => Promise<void> | void;
+  onSignIn?: () => void;
   initialStageMode?: 'whiteboard' | 'video';
 }
 
@@ -109,6 +110,7 @@ export function LiveClassroomView({
   isAdmin = false,
   onStartLiveClass,
   onEndLiveClass,
+  onSignIn,
   initialStageMode = 'whiteboard',
 }: LiveClassroomViewProps) {
   const [stageMode, setStageMode] = useState<'whiteboard' | 'video'>(initialStageMode);
@@ -872,6 +874,7 @@ export function LiveClassroomView({
                     onCallStateChange={setVideoCallState}
                     onStartLiveClass={onStartLiveClass}
                     onEndLiveClass={onEndLiveClass}
+                    onSignIn={onSignIn}
                   />
                 ) : (
                 <div className="flex-1 flex flex-col">
