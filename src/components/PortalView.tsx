@@ -227,6 +227,8 @@ export function PortalView({
   const [stuLoginEmail, setStuLoginEmail] = useState('');
   const [stuLoginPassword, setStuLoginPassword] = useState('');
   const [stuError, setStuError] = useState('');
+  const [stuSuccess, setStuSuccess] = useState('');
+  const [stuSaving, setStuSaving] = useState(false);
   const [createdLoginInfo, setCreatedLoginInfo] = useState<{
     learnerName: string;
     email: string;
@@ -529,22 +531,35 @@ export function PortalView({
     const raw = err instanceof Error ? err.message : String(err || '');
     const lower = raw.toLowerCase();
     if (lower.includes('already exists') || lower.includes('email-already-in-use')) {
-      return 'That email already has a portal login. Uncheck "Create learner portal login" below to save this student record without creating a duplicate login.';
+      return 'That email already has a portal login. Uncheck "Also create learner portal login" below to save this student record without creating a duplicate login.';
     }
     if (lower.includes('email/password sign-in') || lower.includes('operation-not-allowed')) {
-      return 'Email/Password sign-in is not turned on in Firebase Console yet. Uncheck "Create learner portal login" to save the student record now.';
+      return 'Email/Password sign-in is not turned on in Firebase Console yet. Uncheck "Also create learner portal login" to save the student record now.';
+    }
+    if (lower.includes('timed out')) {
+      return 'Saving took too long to reach the database. Check your internet connection and tap Save Learner again.';
     }
     if (lower.includes('permission') || lower.includes('insufficient')) {
-      return 'Database permission denied while saving this student. Make sure you are signed in with a verified Director/Super Admin account (moonzelovewell65@gmail.com or levaskamwajo@gmail.com), and check that all names are at least 2 characters with a valid parent email.';
+      return `Database permission denied for ${profile.email || 'this account'}. Please sign out and sign in with Google using levaskamwajo@gmail.com or moonzelovewell65@gmail.com, then try again.`;
     }
     if (lower.includes('offline') || lower.includes('network')) {
       return 'No internet connection right now. Please reconnect and tap Save Learner again.';
     }
-    return raw.startsWith('{') ? 'Could not save learner details. Please check every field and try again.' : raw || 'Could not enroll learner.';
+    if (raw.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw) as {error?: string};
+        if (parsed.error) return `Could not save learner: ${parsed.error}`;
+      } catch {
+        // Fallback below
+      }
+      return 'Could not save learner details. Please check every field and try again.';
+    }
+    return raw || 'Could not enroll learner.';
   };
 
   const saveStudentRecord = async (createLogin: boolean) => {
     setStuError('');
+    setStuSuccess('');
     const cleanName = stuName.trim();
     const cleanParentName = stuParentName.trim();
     const cleanParentEmail = stuParentEmail.trim().toLowerCase();
@@ -563,7 +578,7 @@ export function PortalView({
       return;
     }
 
-    setActionBusy(true);
+    setStuSaving(true);
     try {
       let linkedUid = profile.uid;
       let issuedLogin: {learnerName: string; email: string; password: string} | null = null;
@@ -572,7 +587,7 @@ export function PortalView({
         const loginEmail = (stuLoginEmail.trim() || cleanParentEmail).toLowerCase();
         if (!stuLoginPassword || stuLoginPassword.length < 8) {
           setStuError('Please enter or generate a password (at least 8 characters).');
-          setActionBusy(false);
+          setStuSaving(false);
           return;
         }
         const created = await createLearnerAuthAccount({
@@ -588,21 +603,28 @@ export function PortalView({
         };
       }
 
-      await createStudent({
-        fullName: cleanName,
-        gradeLevel: stuGrade,
-        parentUid: linkedUid,
-        parentName: cleanParentName,
-        parentEmail: cleanParentEmail,
-        primaryCourse: cleanCourse,
-        monthlyFeeDue: Number(stuFee) || 0,
-        status: 'Active',
-        paymentDate: stuPaymentDate,
-        expiryDate: stuExpiryDate,
-        paidSubjects: stuPaidSubjects,
-        feeStatus: stuPaymentDate || stuPaidSubjects.length > 0 ? 'Paid' : 'Pending',
-        notes: stuNotes,
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        window.setTimeout(() => reject(new Error('Request timed out')), 15000);
       });
+
+      await Promise.race([
+        createStudent({
+          fullName: cleanName,
+          gradeLevel: stuGrade,
+          parentUid: linkedUid,
+          parentName: cleanParentName,
+          parentEmail: cleanParentEmail,
+          primaryCourse: cleanCourse,
+          monthlyFeeDue: Number(stuFee) || 0,
+          status: 'Active',
+          paymentDate: stuPaymentDate,
+          expiryDate: stuExpiryDate,
+          paidSubjects: stuPaidSubjects,
+          feeStatus: stuPaymentDate || stuPaidSubjects.length > 0 ? 'Paid' : 'Pending',
+          notes: stuNotes,
+        }),
+        timeoutPromise,
+      ]);
 
       setStuName('');
       setStuParentName('');
@@ -618,18 +640,24 @@ export function PortalView({
       if (issuedLogin) {
         setCreatedLoginInfo(issuedLogin);
       }
-      await onRefresh();
+      setStuSuccess(
+        issuedLogin
+          ? `${cleanName} was enrolled and their portal login was created.`
+          : `${cleanName} was saved to the student roster.`,
+      );
       notify(
         issuedLogin
           ? 'Learner enrolled and portal login created.'
           : 'Learner enrolled successfully.',
       );
+      void onRefresh();
     } catch (err) {
+      console.error('Student registration save failed:', err);
       const msg = formatStudentSaveError(err);
       setStuError(msg);
       notify('Could not save learner — see the message inside the form.');
     } finally {
-      setActionBusy(false);
+      setStuSaving(false);
     }
   };
 
@@ -2173,7 +2201,11 @@ export function PortalView({
                 {isAdmin && (
                   <button
                     type="button"
-                    onClick={() => setShowStudentForm((v) => !v)}
+                    onClick={() => {
+                      setShowStudentForm((v) => !v);
+                      setStuError('');
+                      setStuSuccess('');
+                    }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
@@ -2181,6 +2213,19 @@ export function PortalView({
                   </button>
                 )}
               </div>
+
+              {stuSuccess && (
+                <div className="bg-[#E8F0ED] border border-[#0F4C3A]/30 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
+                  <p className="text-xs font-semibold text-[#0F4C3A]">{stuSuccess}</p>
+                  <button
+                    type="button"
+                    onClick={() => setStuSuccess('')}
+                    className="text-xs font-medium text-[#52605A] hover:text-[#13201B] cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
 
               {createdLoginInfo && isAdmin && (
                 <div className="bg-[#E8F0ED] border border-[#0F4C3A]/30 rounded-lg p-5 space-y-3">
@@ -2233,17 +2278,17 @@ export function PortalView({
               )}
 
               {showStudentForm && isAdmin && (
-                <form onSubmit={handleCreateStudent} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-3 gap-4">
-                  <input required value={stuName} onChange={(e) => setStuName(e.target.value)} placeholder="Learner full name" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                <form noValidate onSubmit={handleCreateStudent} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-3 gap-4">
+                  <input value={stuName} onChange={(e) => { setStuName(e.target.value); if (stuError) setStuError(''); }} placeholder="Learner full name *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <select value={stuGrade} onChange={(e) => setStuGrade(e.target.value)} className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white">
                     {LEARNER_LEVELS.map((lvl) => (
                       <option key={lvl} value={lvl}>{lvl}</option>
                     ))}
                   </select>
                   <input value={stuCourse} onChange={(e) => setStuCourse(e.target.value)} placeholder="Primary course" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input required value={stuParentName} onChange={(e) => setStuParentName(e.target.value)} placeholder="Parent / Guardian name" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input required type="email" value={stuParentEmail} onChange={(e) => setStuParentEmail(e.target.value)} placeholder="Parent email" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                  <input type="number" min={0} value={stuFee} onChange={(e) => setStuFee(e.target.value)} placeholder="Monthly fee (ZMW / K)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                  <input value={stuParentName} onChange={(e) => { setStuParentName(e.target.value); if (stuError) setStuError(''); }} placeholder="Parent / Guardian name *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                  <input type="email" value={stuParentEmail} onChange={(e) => { setStuParentEmail(e.target.value); if (stuError) setStuError(''); }} placeholder="Parent email (e.g. parent@gmail.com) *" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
+                  <input type="number" step="any" min={0} value={stuFee} onChange={(e) => setStuFee(e.target.value)} placeholder="Monthly fee (ZMW / K)" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
                   <label className="space-y-1 text-xs text-[#52605A]">
                     <span className="block font-medium">Payment Date (optional)</span>
                     <input
@@ -2367,7 +2412,7 @@ export function PortalView({
                       {stuCreateLogin && (
                         <button
                           type="button"
-                          disabled={actionBusy}
+                          disabled={stuSaving}
                           onClick={() => {
                             setStuCreateLogin(false);
                             void saveStudentRecord(false);
@@ -2391,8 +2436,8 @@ export function PortalView({
                     >
                       Cancel
                     </button>
-                    <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer disabled:opacity-60">
-                      {actionBusy ? 'Saving...' : stuCreateLogin ? 'Enroll & Create Login' : 'Save Learner'}
+                    <button type="submit" disabled={stuSaving} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer disabled:opacity-60">
+                      {stuSaving ? 'Saving...' : stuCreateLogin ? 'Enroll & Create Login' : 'Save Learner'}
                     </button>
                   </div>
                 </form>
