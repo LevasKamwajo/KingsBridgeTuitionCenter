@@ -176,6 +176,7 @@ export function subscribeToClassroom(
       },
       (err) => {
         callbacks.onStatus(false);
+        callbacks.onError('Could not connect to live whiteboard strokes.');
         console.error('Strokes listener error:', err);
       },
     ),
@@ -183,27 +184,32 @@ export function subscribeToClassroom(
 
   const messagesQuery = query(
     collection(db, 'classRooms', roomId, 'messages'),
-    orderBy('createdAt', 'asc'),
+    orderBy('createdAt', 'desc'),
     limit(120),
   );
   unsubs.push(
     onSnapshot(
       messagesQuery,
       (snap) => {
-        const list: ClassroomMessage[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            senderId: String(data.senderId || ''),
-            senderName: String(data.senderName || 'Member'),
-            senderRole: String(data.senderRole || 'Learner'),
-            text: String(data.text || ''),
-            timestamp: tsToMillis(data.createdAt),
-          };
-        });
+        callbacks.onStatus(true);
+        const list: ClassroomMessage[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              senderId: String(data.senderId || ''),
+              senderName: String(data.senderName || 'Member'),
+              senderRole: String(data.senderRole || 'Learner'),
+              text: String(data.text || ''),
+              timestamp: tsToMillis(data.createdAt),
+            };
+          })
+          .reverse();
         callbacks.onMessages(list);
       },
       (err) => {
+        callbacks.onStatus(false);
+        callbacks.onError('Could not load live chat messages. Check your internet or sign in again.');
         console.error('Messages listener error:', err);
       },
     ),
@@ -232,6 +238,7 @@ export function subscribeToClassroom(
         callbacks.onParticipants(list);
       },
       (err) => {
+        callbacks.onError('Could not load classroom participants.');
         console.error('Participants listener error:', err);
       },
     ),

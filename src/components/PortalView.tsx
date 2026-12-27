@@ -44,7 +44,7 @@ import {
   parseSubjectsCsv,
   sanitizeId,
 } from '../lib/catalog';
-import {ADMIN_EMAIL, createLearnerAuthAccount} from '../lib/firebase';
+import {ADMIN_EMAIL, DIRECTOR_EMAIL, createLearnerAuthAccount, isDirectorOwnerEmail} from '../lib/firebase';
 import {
   createAdminInvite,
   createAssessment,
@@ -365,7 +365,7 @@ export function PortalView({
     window.setTimeout(() => setToast(''), 3400);
   };
 
-  const isOwner = profile.email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+  const isOwner = isDirectorOwnerEmail(profile.email);
   const hasPerm = (perm: StaffPermissionId): boolean => {
     if (isOwner) return true;
     if (isAdmin && myPermissions.length === 0) return true;
@@ -2968,7 +2968,7 @@ export function PortalView({
                   </div>
                   <div>
                     <p className="font-semibold text-[#13201B]">Airtel Money (*115#)</p>
-                    <p className="mt-1">Send Money → <span className="font-mono">{CENTER_CONTACT.phoneDisplay}</span> · Confirm name: Lovewel Moonze</p>
+                    <p className="mt-1">Send Money → <span className="font-mono">{CENTER_CONTACT.phoneDisplay}</span> · Confirm name: Lovewell Moonze</p>
                   </div>
                   <div>
                     <p className="font-semibold text-[#13201B]">Confirm on WhatsApp</p>
@@ -3722,6 +3722,20 @@ export function PortalView({
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-semibold text-[#13201B]">{CENTER_CONTACT.founderFullName}</p>
                         <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#0F4C3A] text-white rounded">
+                          Director
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#52605A]">
+                        {DIRECTOR_EMAIL} · {CENTER_CONTACT.phoneDisplay} · Full Director access to every tutor&apos;s work, staff, learners, billing &amp; website
+                      </p>
+                    </div>
+                    <span className="text-xs font-semibold text-[#0F4C3A]">Director</span>
+                  </div>
+                  <div className="p-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-[#13201B]">Primary Owner Account</p>
+                        <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#0F4C3A] text-white rounded">
                           Director / Owner
                         </span>
                       </div>
@@ -4426,7 +4440,7 @@ export function PortalView({
                 </div>
                 {publicTutors.length === 0 ? (
                   <p className="p-6 text-sm text-[#52605A]">
-                    Currently only Mr. Lovewel Moonze is displayed on the website. Check the publish box when adding a tutor above to show them live.
+                    Currently only Mr. Lovewell Moonze is displayed on the website. Check the publish box when adding a tutor above to show them live.
                   </p>
                 ) : (
                   publicTutors.map((pt) => (

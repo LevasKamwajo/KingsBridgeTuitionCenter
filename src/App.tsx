@@ -6,7 +6,7 @@ import {
   sendResetEmail,
   signInWithEmail,
   testConnection,
-  ADMIN_EMAIL,
+  isDirectorOwnerEmail,
 } from './lib/firebase';
 import {
   ensureUserProfile,
@@ -83,8 +83,7 @@ export default function App() {
   const isAdmin = Boolean(
     profile &&
       (profile.role === 'admin' ||
-        (auth.currentUser?.emailVerified &&
-          profile.email.toLowerCase() === ADMIN_EMAIL.toLowerCase())),
+        (auth.currentUser?.emailVerified && isDirectorOwnerEmail(profile.email))),
   );
 
   const isStaff = Boolean(isAdmin || profile?.role === 'tutor');
@@ -94,8 +93,7 @@ export default function App() {
     try {
       const adminFlag =
         userProfile.role === 'admin' ||
-        (Boolean(auth.currentUser?.emailVerified) &&
-          userProfile.email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
+        (Boolean(auth.currentUser?.emailVerified) && isDirectorOwnerEmail(userProfile.email));
       const staffFlag = adminFlag || userProfile.role === 'tutor';
       const data = await fetchPortalData(userProfile.uid, adminFlag, staffFlag, userProfile.email);
       setCourses(data.courses);

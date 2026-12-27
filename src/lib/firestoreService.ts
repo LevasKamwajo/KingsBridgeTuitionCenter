@@ -12,7 +12,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import {auth, db, handleFirestoreError, OperationType, ADMIN_EMAIL} from './firebase';
+import {auth, db, handleFirestoreError, OperationType, isDirectorOwnerEmail} from './firebase';
 import {
   ADMIN_POSITION_PRESETS,
   PUBLIC_COURSES_FALLBACK,
@@ -101,12 +101,12 @@ export async function ensureUserProfile(user: {
   const email = (user.email || '').trim().slice(0, 160);
   const displayName = (user.displayName || email.split('@')[0] || 'KingsBridge Member').trim().slice(0, 100);
   const ref = doc(db, 'users', user.uid);
-  const isOwnerAdmin = user.emailVerified && email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+  const isOwnerAdmin = user.emailVerified && isDirectorOwnerEmail(email);
 
   try {
     let hasAdminRole = false;
     let hasTutorRole = false;
-    let invitePosition = isOwnerAdmin ? 'Director / Owner' : '';
+    let invitePosition = isOwnerAdmin ? 'Director' : '';
     if (email) {
       const inviteId = emailInviteKey(email);
       if (!isOwnerAdmin) {
@@ -343,7 +343,7 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
     let publicTutors: PublicTutor[] = [];
     let myAssignedSubjects: string[] = [];
     let myPermissions: string[] = [];
-    const isOwnerEmail = Boolean(email && email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase());
+    const isOwnerEmail = Boolean(email && isDirectorOwnerEmail(email));
     if (isAdmin) {
       const [inquiriesSnap, tutorsSnap, adminsSnap, pubTutorsSnap] = await Promise.all([
         getDocs(query(collection(db, 'inquiries'), limit(60))),
@@ -1145,7 +1145,7 @@ export async function seedSampleCenterData(): Promise<void> {
     courseId: 'course-ecz-maths-4024',
     courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
     subject: 'Mathematics',
-    tutorName: 'Mr. Lovewel Moonze',
+    tutorName: 'Mr. Lovewell Moonze',
     dateLabel: 'Today',
     startTime: '16:30',
     endTime: '18:00',
@@ -1164,7 +1164,7 @@ export async function seedSampleCenterData(): Promise<void> {
     courseId: 'course-pure-sciences',
     courseTitle: 'Pure Physics & Chemistry (5054 / 5070)',
     subject: 'Sciences',
-    tutorName: 'Mr. Lovewel Moonze',
+    tutorName: 'Mr. Lovewell Moonze',
     dateLabel: 'Tomorrow',
     startTime: '16:00',
     endTime: '17:30',
@@ -1227,7 +1227,7 @@ export async function seedSampleCenterData(): Promise<void> {
     summary: 'Graded ECZ past-paper practice pack covering matrices, vectors, linear programming, and circle theorems.',
     visibility: 'enrolled',
     authorUid: uid,
-    authorName: 'Mr. Lovewel Moonze',
+    authorName: 'Mr. Lovewell Moonze',
     createdAt: serverTimestamp(),
   });
 

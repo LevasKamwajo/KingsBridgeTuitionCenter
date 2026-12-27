@@ -16,6 +16,13 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export const ADMIN_EMAIL = 'levaskamwajo@gmail.com';
+export const DIRECTOR_EMAIL = 'moonzelovewell65@gmail.com';
+export const DIRECTOR_OWNER_EMAILS = [ADMIN_EMAIL, DIRECTOR_EMAIL] as const;
+
+export function isDirectorOwnerEmail(email?: string | null): boolean {
+  const clean = (email || '').trim().toLowerCase();
+  return Boolean(clean && DIRECTOR_OWNER_EMAILS.some((allowed) => allowed.toLowerCase() === clean));
+}
 
 const SECONDARY_APP_NAME = 'learner-provisioning';
 

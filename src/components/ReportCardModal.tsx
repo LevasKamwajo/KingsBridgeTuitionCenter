@@ -1,6 +1,6 @@
 import React from 'react';
 import {Printer, X} from 'lucide-react';
-import {ASSETS, formatCurrency} from '../lib/catalog';
+import {ASSETS, CENTER_CONTACT, formatCurrency} from '../lib/catalog';
 import type {Assessment, AttendanceRecord, PaymentReceipt, Student} from '../types';
 
 interface ReportCardModalProps {
@@ -130,8 +130,8 @@ export function ReportCardModal({student, assessments, attendance, onClose}: Rep
           </div>
           <div className="grid grid-cols-2 gap-8 pt-6 text-xs text-[#52605A]">
             <div className="border-t border-[#13201B] pt-2">
-              <p className="font-semibold text-[#13201B]">Mr. Lovewel Moonze</p>
-              <p>Founder &amp; Academic Director · Monze, Zambia</p>
+              <p className="font-semibold text-[#13201B]">Mr. Lovewell Moonze</p>
+              <p>Director · {CENTER_CONTACT.phoneDisplay} · Monze, Zambia</p>
             </div>
             <div className="border-t border-[#13201B] pt-2">
               <p className="font-semibold text-[#13201B]">Parent / Guardian Signature</p>
@@ -223,7 +223,7 @@ export function FeeReceiptModal({receipt, onClose}: FeeReceiptModalProps) {
         </div>
 
         <p className="text-[11px] text-[#52605A] pt-4 border-t border-[#E2E5DE]">
-          Issued under KingsBridge Tuition Center, Monze (Founder: Mr. Lovewel Moonze · +260 979 197 369). Thank you for investing in your learner&apos;s education.
+          Issued under KingsBridge Tuition Center, Monze (Director: Mr. Lovewell Moonze · +260 979 197 369). Thank you for investing in your learner&apos;s education.
         </p>
       </div>
     </div>

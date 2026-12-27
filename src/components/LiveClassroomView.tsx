@@ -117,6 +117,8 @@ export function LiveClassroomView({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [chatInput, setChatInput] = useState('');
+  const [chatSending, setChatSending] = useState(false);
+  const [chatError, setChatError] = useState('');
   const [connected, setConnected] = useState(false);
   const [syncError, setSyncError] = useState('');
   const [handRaised, setHandRaised] = useState(false);
@@ -431,26 +433,49 @@ export function LiveClassroomView({
     link.click();
   };
 
-  const handleSendChat = (e: React.FormEvent) => {
+  const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = chatInput.trim();
-    if (!trimmed) return;
+    if (!trimmed || chatSending) return;
+    setChatError('');
     const id = `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    if (isAuthenticated) {
-      void sendClassroomMessage(roomId, {
+    if (!isAuthenticated) {
+      setMessages((prev) => [
+        ...prev,
+        {id, senderId: userId, senderName: userName, senderRole: userRole, text: trimmed, timestamp: Date.now()},
+      ]);
+      setChatInput('');
+      return;
+    }
+
+    setChatSending(true);
+    setChatInput('');
+    const optimistic: ChatMessage = {
+      id,
+      senderId: userId,
+      senderName: userName,
+      senderRole: userRole,
+      text: trimmed,
+      timestamp: Date.now(),
+    };
+    setMessages((prev) => [...prev.filter((m) => m.id !== `welcome-${roomId}`), optimistic]);
+
+    try {
+      await sendClassroomMessage(roomId, {
         id,
         senderId: userId,
         senderName: userName,
         senderRole: userRole,
         text: trimmed,
-      }).catch((err) => console.error('Could not send message:', err));
-    } else {
-      setMessages((prev) => [
-        ...prev,
-        {id, senderId: userId, senderName: userName, senderRole: userRole, text: trimmed, timestamp: Date.now()},
-      ]);
+      });
+    } catch (err) {
+      console.error('Could not send message:', err);
+      setMessages((prev) => prev.filter((m) => m.id !== id));
+      setChatInput(trimmed);
+      setChatError('Message could not be sent to the room. Check your internet connection and tap Send again.');
+    } finally {
+      setChatSending(false);
     }
-    setChatInput('');
   };
 
   const handleToggleHand = () => {
@@ -945,6 +970,19 @@ export function LiveClassroomView({
 
           {sideTab === 'chat' && (
             <>
+              {!isAuthenticated ? (
+                <div className="px-3 py-2 bg-[#FDF8EE] border-b border-[#9C7125]/25 text-[11px] text-[#7A5616]">
+                  Preview mode — sign in through the portal so others can see your questions.
+                </div>
+              ) : syncError || !connected ? (
+                <div className="px-3 py-2 bg-[#FEF3F2] border-b border-[#B42318]/25 text-[11px] text-[#B42318]">
+                  {syncError || 'Connecting to live room chat...'} (Room: <span className="font-mono">{roomId}</span>)
+                </div>
+              ) : (
+                <div className="px-3 py-1.5 bg-[#F9F9F7] border-b border-[#E2E5DE] text-[10px] text-[#52605A]">
+                  Synced to everyone in room <span className="font-mono font-semibold text-[#13201B]">{roomId}</span> · separate from Jitsi video chat.
+                </div>
+              )}
               <div className="flex-1 overflow-y-auto p-4 space-y-4">
                 {messages.map((m) => (
                   <div key={m.id} className="space-y-1">
@@ -961,18 +999,25 @@ export function LiveClassroomView({
                 ))}
                 <div ref={chatEndRef} />
               </div>
+              {chatError && (
+                <div className="px-3 py-2 bg-[#FEF3F2] border-t border-[#B42318]/25 text-[11px] text-[#B42318]">
+                  {chatError}
+                </div>
+              )}
               <form onSubmit={handleSendChat} className="p-3 border-t border-[#E2E5DE] flex items-center gap-2">
                 <input
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
+                  disabled={chatSending}
                   placeholder="Ask a question or post notes..."
-                  className="flex-1 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md focus:outline-none focus:border-[#0F4C3A]"
+                  className="flex-1 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md focus:outline-none focus:border-[#0F4C3A] disabled:opacity-60"
                 />
                 <button
                   type="submit"
+                  disabled={chatSending || !chatInput.trim()}
                   aria-label="Send message"
-                  className="p-2 bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] cursor-pointer"
+                  className="p-2 bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] disabled:opacity-50 cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                 </button>

@@ -12,10 +12,11 @@ export const ASSETS = {
 };
 
 export const CENTER_CONTACT = {
-  founderFullName: 'Mr. Lovewel Moonze',
+  founderFullName: 'Mr. Lovewell Moonze',
   founderShortName: 'Mr. L. Moonze',
   phoneDisplay: '+260 979 197 369',
   whatsappDigits: '260979197369',
+  directorEmail: 'moonzelovewell65@gmail.com',
   posterHours: '08:00–17:00 Mon–Sat',
   email: 'admissions@kingsbridgemonze.zm',
   location: 'Monze, Southern Province, Zambia',
@@ -50,7 +51,7 @@ export const LEARNER_LEVELS = [
 
 export const TUTOR_PROFILES = [
   {
-    name: 'Mr. Lovewel Moonze',
+    name: 'Mr. Lovewell Moonze',
     role: 'Founder & Lead Mathematics Tutor',
     credentials: 'BSc Ed Mathematics, University of Zambia',
     bio: 'Founded KingsBridge Tuition Center in Monze to give learners structured ECZ exam coaching in Mathematics, Additional Mathematics, and GCE revision.',
@@ -66,7 +67,7 @@ export const PUBLIC_COURSES_FALLBACK: Course[] = [
     subject: 'Mathematics',
     level: 'Grades 10–12 · Forms 3–6 & GCE',
     format: 'Hybrid',
-    tutorName: 'Mr. Lovewel Moonze',
+    tutorName: 'Mr. Lovewell Moonze',
     schedule: 'Tue & Thu · 16:30–18:00 CAT',
     monthlyFee: 100,
     capacity: 10,
@@ -81,7 +82,7 @@ export const PUBLIC_COURSES_FALLBACK: Course[] = [
     subject: 'Mathematics',
     level: 'Grades 10–12 · Forms 3–6',
     format: 'Online Live',
-    tutorName: 'Mr. Lovewel Moonze',
+    tutorName: 'Mr. Lovewell Moonze',
     schedule: 'Mon & Wed · 17:30–19:00 CAT',
     monthlyFee: 100,
     capacity: 8,
@@ -96,7 +97,7 @@ export const PUBLIC_COURSES_FALLBACK: Course[] = [
     subject: 'Sciences',
     level: 'Grades 10–12 · Forms 3–6 & GCE',
     format: 'Hybrid',
-    tutorName: 'Mr. Lovewel Moonze',
+    tutorName: 'Mr. Lovewell Moonze',
     schedule: 'Wed & Fri · 16:00–17:30 CAT',
     monthlyFee: 100,
     capacity: 10,
@@ -111,7 +112,7 @@ export const PUBLIC_COURSES_FALLBACK: Course[] = [
     subject: 'Sciences',
     level: 'Grades 8–12 · Forms 1–6',
     format: 'Online Live',
-    tutorName: 'Mr. Lovewel Moonze',
+    tutorName: 'Mr. Lovewell Moonze',
     schedule: 'Sat · 09:00–11:00 CAT',
     monthlyFee: 100,
     capacity: 10,
@@ -126,7 +127,7 @@ export const PUBLIC_COURSES_FALLBACK: Course[] = [
     subject: 'English',
     level: 'Grades 10–12 · Forms 1–6 & GCE',
     format: 'In-Center',
-    tutorName: 'Mr. Lovewel Moonze',
+    tutorName: 'Mr. Lovewell Moonze',
     schedule: 'Tue · 15:00–16:30 CAT',
     monthlyFee: 100,
     capacity: 10,
@@ -141,7 +142,7 @@ export const PUBLIC_COURSES_FALLBACK: Course[] = [
     subject: 'Exam Prep',
     level: 'Grades 5–9 · Forms 1–2',
     format: 'Hybrid',
-    tutorName: 'Mr. Lovewel Moonze',
+    tutorName: 'Mr. Lovewell Moonze',
     schedule: 'Sat · 11:30–13:30 CAT',
     monthlyFee: 100,
     capacity: 10,
@@ -157,7 +158,7 @@ export const PREVIEW_SESSION: ClassSession = {
   courseId: 'course-ecz-maths-4024',
   courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
   subject: 'Mathematics',
-  tutorName: 'Mr. Lovewel Moonze',
+  tutorName: 'Mr. Lovewell Moonze',
   dateLabel: 'Live Demo Room',
   startTime: '16:30',
   endTime: '18:00',
@@ -178,7 +179,7 @@ export const PREVIEW_RESOURCES: ResourceItem[] = [
     url: '',
     summary: 'Worked past-paper questions from 2021–2025 ECZ Mathematics (4024) exams with step-by-step marking points.',
     visibility: 'enrolled',
-    authorName: 'Mr. Lovewel Moonze',
+    authorName: 'Mr. Lovewell Moonze',
   },
   {
     id: 'res-preview-2',
@@ -188,7 +189,7 @@ export const PREVIEW_RESOURCES: ResourceItem[] = [
     url: '',
     summary: 'Clear formula guide and common pitfalls for Section B structured ECZ examination questions.',
     visibility: 'enrolled',
-    authorName: 'Mr. Lovewel Moonze',
+    authorName: 'Mr. Lovewell Moonze',
   },
 ];
 
