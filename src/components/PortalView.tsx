@@ -83,6 +83,7 @@ import {
 import {QuizzesView} from './QuizzesView';
 import {FeeReceiptModal, ReportCardModal} from './ReportCardModal';
 import {PWAInstallButton} from './PWAInstallButton';
+import {SetPasswordModal} from './SetPasswordModal';
 import type {
   AdminInvite,
   Assessment,
@@ -247,6 +248,7 @@ export function PortalView({
   const [editSubjects, setEditSubjects] = useState<string[]>([]);
   const [editSyncFee, setEditSyncFee] = useState(true);
 
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showCourseForm, setShowCourseForm] = useState(false);
   const [courseTitle, setCourseTitle] = useState('');
   const [courseSubject, setCourseSubject] = useState<SubjectCategory>('Mathematics');
@@ -1447,6 +1449,14 @@ export function PortalView({
             >
               <Globe className="w-3.5 h-3.5" />
               Website
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPasswordModal(true)}
+              className="inline-flex items-center gap-1 text-[#52605A] hover:text-[#0F4C3A] cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              Password
             </button>
             <button
               type="button"
@@ -4816,14 +4826,24 @@ export function PortalView({
               {roleLabel} · {profile.email}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#B42318] border border-[#B42318]/30 bg-[#FEF3F2] rounded-md hover:bg-[#FEE4E2] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Log Out</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowPasswordModal(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-[#0F4C3A] border border-[#0F4C3A]/30 bg-[#E8F0ED] rounded-md hover:bg-[#DCE8E3] whitespace-nowrap cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Password</span>
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#B42318] border border-[#B42318]/30 bg-[#FEF3F2] rounded-md hover:bg-[#FEE4E2] whitespace-nowrap cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log Out</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -4838,6 +4858,15 @@ export function PortalView({
 
       {activeReceipt && (
         <FeeReceiptModal receipt={activeReceipt} onClose={() => setActiveReceipt(null)} />
+      )}
+
+      {showPasswordModal && (
+        <SetPasswordModal
+          email={profile.email}
+          displayName={profile.displayName}
+          onClose={() => setShowPasswordModal(false)}
+          onSaved={(msg) => notify(msg)}
+        />
       )}
     </div>
   );

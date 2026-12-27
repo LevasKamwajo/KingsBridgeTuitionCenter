@@ -1,11 +1,14 @@
 import {getApps, initializeApp} from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   GoogleAuthProvider,
+  linkWithCredential,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
+  updatePassword,
   updateProfile,
 } from 'firebase/auth';
 import {doc, getDocFromServer, getFirestore, serverTimestamp, setDoc} from 'firebase/firestore';
@@ -15,6 +18,7 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({prompt: 'select_account'});
 export const ADMIN_EMAIL = 'levaskamwajo@gmail.com';
 export const DIRECTOR_EMAIL = 'moonzelovewell65@gmail.com';
 export const DIRECTOR_OWNER_EMAILS = [ADMIN_EMAIL, DIRECTOR_EMAIL] as const;
@@ -88,6 +92,52 @@ export async function signInWithEmail(email: string, password: string): Promise<
 
 export async function sendResetEmail(email: string): Promise<void> {
   await sendPasswordResetEmail(auth, email.trim());
+}
+
+export function hasPasswordProvider(): boolean {
+  const user = auth.currentUser;
+  if (!user) return false;
+  return user.providerData.some((p) => p.providerId === 'password');
+}
+
+export async function setOrUpdateAccountPassword(newPassword: string): Promise<'linked' | 'updated'> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Please sign in first to set a password.');
+  }
+  if (newPassword.length < 8) {
+    throw new Error('Password must be at least 8 characters long.');
+  }
+
+  const alreadyHasPassword = user.providerData.some((p) => p.providerId === 'password');
+  try {
+    if (alreadyHasPassword) {
+      await updatePassword(user, newPassword);
+      return 'updated';
+    }
+    const credential = EmailAuthProvider.credential(user.email, newPassword);
+    await linkWithCredential(user, credential);
+    return 'linked';
+  } catch (err) {
+    const code = (err as {code?: string})?.code || '';
+    if (code === 'auth/provider-already-linked') {
+      await updatePassword(user, newPassword);
+      return 'updated';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error('Email/Password sign-in is not turned on yet. Enable it in Firebase Console → Authentication → Sign-in method → Email/Password.');
+    }
+    if (code === 'auth/requires-recent-login') {
+      throw new Error('For security, please sign out, sign back in with Google, and set your password right away.');
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('Please choose a stronger password (at least 8 characters with letters and numbers).');
+    }
+    if (code === 'auth/network-request-failed') {
+      throw new Error('Network error. Check your internet connection and try again.');
+    }
+    throw new Error(`Could not save password (${code || 'error'}). Please try again.`);
+  }
 }
 
 export enum OperationType {

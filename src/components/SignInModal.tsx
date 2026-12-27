@@ -37,13 +37,15 @@ export function SignInModal({
     } catch (err) {
       const code = (err as {code?: string})?.code || '';
       if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-        setError('Incorrect email or password. Please check with Mr. Moonze or reset your password.');
+        setError('Incorrect email or password. If this is your Google/Gmail account (staff or admin), tap "Continue with Google" below instead.');
       } else if (code === 'auth/operation-not-allowed') {
         setError('Email & password login is not enabled yet in Firebase Authentication.');
       } else if (code === 'auth/too-many-requests') {
         setError('Too many attempts. Please wait a few minutes and try again.');
+      } else if (code === 'auth/network-request-failed') {
+        setError('Network error while signing in. Check your mobile data or Wi-Fi and try again.');
       } else {
-        setError('Could not sign in right now. If opened from WhatsApp, tap ⋮ and choose "Open in Chrome".');
+        setError(`Could not sign in right now (${code || 'error'}). If opened from WhatsApp, tap ⋮ and choose "Open in Chrome".`);
       }
     } finally {
       setBusy(false);
@@ -61,9 +63,15 @@ export function SignInModal({
       const code = (err as {code?: string})?.code || '';
       const msg = err instanceof Error ? err.message : '';
       if (code === 'auth/popup-blocked' || msg.includes('disallowed_useragent') || code === 'auth/operation-not-supported-in-this-environment') {
-        setError('Google sign-in was blocked by this in-app browser. Tap ⋮ and choose "Open in Chrome", or use your learner email and password above.');
+        setError('Google sign-in was blocked by this in-app browser. Tap ⋮ and choose "Open in Chrome" (or Safari), then sign in.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setError(`This domain (${window.location.hostname}) is not allowed for Google sign-in yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`);
+      } else if (code === 'auth/network-request-failed') {
+        setError('Network error contacting Google sign-in. Check your internet connection and try again.');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setError('Sign-in popup was closed before finishing. Tap "Continue with Google" and select your email.');
       } else {
-        setError('Google sign-in was cancelled or blocked. Please try again.');
+        setError(`Google sign-in failed (${code || 'cancelled'}). Please try again in Chrome or Safari.`);
       }
     } finally {
       setBusy(false);
