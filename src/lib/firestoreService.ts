@@ -269,7 +269,7 @@ export async function submitPublicInquiry(input: {
   try {
     await setDoc(doc(db, 'inquiries', id), {
       parentName: input.parentName.trim().slice(0, 100),
-      email: input.email.trim().slice(0, 160),
+      email: input.email.trim().toLowerCase().slice(0, 160),
       phone: input.phone.trim().slice(0, 40),
       studentName: input.studentName.trim().slice(0, 100),
       gradeLevel: input.gradeLevel.trim().slice(0, 40),
@@ -486,14 +486,15 @@ export async function createStudent(input: {
   if (!uid) throw new Error('Not signed in');
   const id = makeDocId('stu');
   const paidSubjectsCsv = formatSubjectsCsv(input.paidSubjects || []);
+  const primaryCourseClean = (input.primaryCourse.trim() || 'General Tuition').slice(0, 120);
   try {
     await setDoc(doc(db, 'students', id), {
       fullName: input.fullName.trim().slice(0, 100),
-      gradeLevel: input.gradeLevel.trim().slice(0, 40),
+      gradeLevel: (input.gradeLevel.trim() || 'Grade 12').slice(0, 40),
       parentUid: (input.parentUid || '').trim().slice(0, 128),
       parentName: input.parentName.trim().slice(0, 100),
-      parentEmail: input.parentEmail.trim().slice(0, 160),
-      primaryCourse: input.primaryCourse.trim().slice(0, 120),
+      parentEmail: input.parentEmail.trim().toLowerCase().slice(0, 160),
+      primaryCourse: primaryCourseClean.length >= 2 ? primaryCourseClean : 'General Tuition',
       attendanceRate: 100,
       feeStatus: input.feeStatus || (input.paymentDate || paidSubjectsCsv ? 'Paid' : 'Pending'),
       monthlyFeeDue: Math.max(0, Math.min(20000, Number(input.monthlyFeeDue) || 0)),

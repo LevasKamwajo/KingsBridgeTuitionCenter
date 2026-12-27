@@ -223,9 +223,10 @@ export function PortalView({
   const [stuExpiryDate, setStuExpiryDate] = useState('');
   const [stuPaidSubjects, setStuPaidSubjects] = useState<string[]>(['Mathematics']);
   const [stuNotes, setStuNotes] = useState('');
-  const [stuCreateLogin, setStuCreateLogin] = useState(true);
+  const [stuCreateLogin, setStuCreateLogin] = useState(false);
   const [stuLoginEmail, setStuLoginEmail] = useState('');
   const [stuLoginPassword, setStuLoginPassword] = useState('');
+  const [stuError, setStuError] = useState('');
   const [createdLoginInfo, setCreatedLoginInfo] = useState<{
     learnerName: string;
     email: string;
@@ -524,41 +525,76 @@ export function PortalView({
     setStuLoginPassword(pwd);
   };
 
-  const handleCreateStudent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!stuName.trim() || !stuParentName.trim() || !stuParentEmail.trim()) return;
+  const formatStudentSaveError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    const lower = raw.toLowerCase();
+    if (lower.includes('already exists') || lower.includes('email-already-in-use')) {
+      return 'That email already has a portal login. Uncheck "Create learner portal login" below to save this student record without creating a duplicate login.';
+    }
+    if (lower.includes('email/password sign-in') || lower.includes('operation-not-allowed')) {
+      return 'Email/Password sign-in is not turned on in Firebase Console yet. Uncheck "Create learner portal login" to save the student record now.';
+    }
+    if (lower.includes('permission') || lower.includes('insufficient')) {
+      return 'Database permission denied while saving this student. Make sure you are signed in with a verified Director/Super Admin account (moonzelovewell65@gmail.com or levaskamwajo@gmail.com), and check that all names are at least 2 characters with a valid parent email.';
+    }
+    if (lower.includes('offline') || lower.includes('network')) {
+      return 'No internet connection right now. Please reconnect and tap Save Learner again.';
+    }
+    return raw.startsWith('{') ? 'Could not save learner details. Please check every field and try again.' : raw || 'Could not enroll learner.';
+  };
+
+  const saveStudentRecord = async (createLogin: boolean) => {
+    setStuError('');
+    const cleanName = stuName.trim();
+    const cleanParentName = stuParentName.trim();
+    const cleanParentEmail = stuParentEmail.trim().toLowerCase();
+    const cleanCourse = stuCourse.trim() || `${stuPaidSubjects[0] || 'General'} Tuition`;
+
+    if (cleanName.length < 2) {
+      setStuError('Please enter the learner full name (at least 2 characters).');
+      return;
+    }
+    if (cleanParentName.length < 2) {
+      setStuError('Please enter the parent or guardian full name (at least 2 characters).');
+      return;
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanParentEmail)) {
+      setStuError('Please enter a valid parent email address (e.g. parent@gmail.com).');
+      return;
+    }
+
     setActionBusy(true);
     try {
       let linkedUid = profile.uid;
       let issuedLogin: {learnerName: string; email: string; password: string} | null = null;
 
-      if (stuCreateLogin) {
-        const loginEmail = (stuLoginEmail.trim() || stuParentEmail.trim()).toLowerCase();
+      if (createLogin) {
+        const loginEmail = (stuLoginEmail.trim() || cleanParentEmail).toLowerCase();
         if (!stuLoginPassword || stuLoginPassword.length < 8) {
-          notify('Please enter or generate a password (at least 8 characters).');
+          setStuError('Please enter or generate a password (at least 8 characters).');
           setActionBusy(false);
           return;
         }
         const created = await createLearnerAuthAccount({
           email: loginEmail,
           password: stuLoginPassword,
-          displayName: stuName.trim(),
+          displayName: cleanName,
         });
         linkedUid = created.uid;
         issuedLogin = {
-          learnerName: stuName.trim(),
+          learnerName: cleanName,
           email: created.email,
           password: stuLoginPassword,
         };
       }
 
       await createStudent({
-        fullName: stuName,
+        fullName: cleanName,
         gradeLevel: stuGrade,
         parentUid: linkedUid,
-        parentName: stuParentName,
-        parentEmail: stuParentEmail,
-        primaryCourse: stuCourse,
+        parentName: cleanParentName,
+        parentEmail: cleanParentEmail,
+        primaryCourse: cleanCourse,
         monthlyFeeDue: Number(stuFee) || 0,
         status: 'Active',
         paymentDate: stuPaymentDate,
@@ -577,6 +613,7 @@ export function PortalView({
       setStuNotes('');
       setStuLoginEmail('');
       setStuLoginPassword('');
+      setStuError('');
       setShowStudentForm(false);
       if (issuedLogin) {
         setCreatedLoginInfo(issuedLogin);
@@ -588,10 +625,17 @@ export function PortalView({
           : 'Learner enrolled successfully.',
       );
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not enroll learner.');
+      const msg = formatStudentSaveError(err);
+      setStuError(msg);
+      notify('Could not save learner — see the message inside the form.');
     } finally {
       setActionBusy(false);
     }
+  };
+
+  const handleCreateStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveStudentRecord(stuCreateLogin);
   };
 
   const handleRenewStudent30Days = async (student: Student) => {
@@ -2277,11 +2321,17 @@ export function PortalView({
                       <input
                         type="checkbox"
                         checked={stuCreateLogin}
-                        onChange={(e) => setStuCreateLogin(e.target.checked)}
+                        onChange={(e) => {
+                          setStuCreateLogin(e.target.checked);
+                          setStuError('');
+                        }}
                         className="accent-[#0F4C3A]"
                       />
-                      Create learner portal login (Email &amp; Password)
+                      Also create learner portal login (Email &amp; Password)
                     </label>
+                    <p className="text-[11px] text-[#52605A]">
+                      Optional — leave unchecked if the learner will sign in with Google or shares an existing parent email.
+                    </p>
                     {stuCreateLogin && (
                       <div className="grid sm:grid-cols-3 gap-3">
                         <input
@@ -2311,9 +2361,37 @@ export function PortalView({
                     )}
                   </div>
 
+                  {stuError && (
+                    <div className="sm:col-span-3 p-3.5 rounded-md bg-[#FEF3F2] border border-[#B42318]/25 space-y-2">
+                      <p className="text-xs font-medium text-[#B42318]">{stuError}</p>
+                      {stuCreateLogin && (
+                        <button
+                          type="button"
+                          disabled={actionBusy}
+                          onClick={() => {
+                            setStuCreateLogin(false);
+                            void saveStudentRecord(false);
+                          }}
+                          className="px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C] cursor-pointer disabled:opacity-60"
+                        >
+                          Save Learner Without Creating Login
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   <div className="sm:col-span-3 flex items-center gap-2 justify-end">
-                    <button type="button" onClick={() => setShowStudentForm(false)} className="px-3 py-2 text-xs font-medium text-[#52605A] cursor-pointer">Cancel</button>
-                    <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowStudentForm(false);
+                        setStuError('');
+                      }}
+                      className="px-3 py-2 text-xs font-medium text-[#52605A] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer disabled:opacity-60">
                       {actionBusy ? 'Saving...' : stuCreateLogin ? 'Enroll & Create Login' : 'Save Learner'}
                     </button>
                   </div>

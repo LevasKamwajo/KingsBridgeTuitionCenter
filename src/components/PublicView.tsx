@@ -44,6 +44,8 @@ export function PublicView({
   const [submitted, setSubmitted] = useState(false);
   const [lastWhatsAppUrl, setLastWhatsAppUrl] = useState('');
 
+  const [savedToPortal, setSavedToPortal] = useState(false);
+
   const openWhatsAppDirect = (url: string) => {
     const link = document.createElement('a');
     link.href = url;
@@ -60,30 +62,36 @@ export function PublicView({
     setSubjectInterest(courseTitle);
     setPreferredMode(format);
     setSubmitted(false);
+    setSubmitError('');
     document.getElementById('book-trial')?.scrollIntoView({behavior: 'smooth'});
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError('');
-    if (!parentName.trim() || !studentName.trim() || !email.trim()) {
-      setSubmitError('Please fill in your name, student name, and email address.');
+    setSavedToPortal(false);
+    const cleanParentName = parentName.trim();
+    const cleanStudentName = studentName.trim();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (cleanParentName.length < 2 || !cleanStudentName || !cleanEmail) {
+      setSubmitError('Please fill in your full name (at least 2 characters), student name, and email address.');
       return;
     }
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
       setSubmitError('Please enter a valid email address.');
       return;
     }
 
     const whatsappMessage = [
       `Hello ${CENTER_CONTACT.founderFullName}, I would like to submit a tuition request for KingsBridge Tuition Center (Monze):`,
-      `- Parent / Guardian: ${parentName.trim()}`,
-      `- Student: ${studentName.trim()} (${gradeLevel})`,
+      `- Parent / Guardian: ${cleanParentName}`,
+      `- Student: ${cleanStudentName} (${gradeLevel})`,
       `- Program: ${subjectInterest}`,
       `- Preferred Mode: ${preferredMode}`,
       `- Tuition Rate: K100 / month`,
       phone.trim() ? `- Phone / WhatsApp: ${phone.trim()}` : '',
-      `- Email: ${email.trim()}`,
+      `- Email: ${cleanEmail}`,
       message.trim() ? `- Notes: ${message.trim()}` : '',
     ]
       .filter(Boolean)
@@ -91,31 +99,36 @@ export function PublicView({
 
     const waUrl = buildWhatsAppUrl(whatsappMessage);
     setLastWhatsAppUrl(waUrl);
-    // Trigger synchronously inside the submit gesture so browsers allow opening WhatsApp
-    openWhatsAppDirect(waUrl);
 
     setSubmitting(true);
     try {
       await submitPublicInquiry({
-        parentName,
-        email,
+        parentName: cleanParentName,
+        email: cleanEmail,
         phone,
-        studentName,
+        studentName: cleanStudentName,
         gradeLevel,
         subjectInterest,
         preferredMode,
         message,
       });
-    } catch {
-      // Request was already launched to WhatsApp; keep confirmation visible with direct link
-    } finally {
-      setSubmitting(false);
+      setSavedToPortal(true);
       setSubmitted(true);
       setParentName('');
       setEmail('');
       setPhone('');
       setStudentName('');
       setMessage('');
+      openWhatsAppDirect(waUrl);
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : '';
+      let friendly = 'Could not save your registration right now. Check your internet connection and try again, or send it directly on WhatsApp below.';
+      if (raw.toLowerCase().includes('permission') || raw.toLowerCase().includes('insufficient')) {
+        friendly = 'Registration could not be saved due to database permissions. Please send your request on WhatsApp below so our team can register you.';
+      }
+      setSubmitError(friendly);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -651,9 +664,14 @@ export function PublicView({
                 {submitted ? (
                   <div className="py-10 text-center space-y-4">
                     <CheckCircle2 className="w-10 h-10 text-[#0F4C3A] mx-auto" />
-                    <h3 className="font-serif text-2xl font-semibold text-[#13201B]">Request ready on WhatsApp</h3>
+                    <h3 className="font-serif text-2xl font-semibold text-[#13201B]">
+                      {savedToPortal ? 'Registration saved & ready on WhatsApp' : 'Request ready on WhatsApp'}
+                    </h3>
                     <p className="text-sm text-[#52605A] max-w-md mx-auto">
-                      Your request has been saved and opened in WhatsApp for {CENTER_CONTACT.founderFullName} ({CENTER_CONTACT.phoneDisplay}). If WhatsApp did not open automatically, tap the button below.
+                      {savedToPortal
+                        ? `Your registration details have been saved in KingsBridge and opened in WhatsApp for ${CENTER_CONTACT.founderFullName} (${CENTER_CONTACT.phoneDisplay}).`
+                        : `Your request is ready for WhatsApp (${CENTER_CONTACT.phoneDisplay}).`}
+                      {' '}If WhatsApp did not open automatically, tap the button below.
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-4 pt-1">
                       {lastWhatsAppUrl && (
@@ -779,7 +797,20 @@ export function PublicView({
                     </label>
 
                     {submitError && (
-                      <p className="text-xs font-medium text-[#B42318]">{submitError}</p>
+                      <div className="p-3.5 rounded-md bg-[#FEF3F2] border border-[#B42318]/25 space-y-2">
+                        <p className="text-xs font-medium text-[#B42318]">{submitError}</p>
+                        {lastWhatsAppUrl && (
+                          <a
+                            href={lastWhatsAppUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C]"
+                          >
+                            Send on WhatsApp Instead
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
                     )}
 
                     <button
@@ -787,7 +818,7 @@ export function PublicView({
                       disabled={submitting}
                       className="w-full sm:w-auto px-6 py-2.5 text-sm font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] disabled:opacity-60 transition-colors cursor-pointer"
                     >
-                      {submitting ? 'Opening WhatsApp...' : 'Submit Request on WhatsApp'}
+                      {submitting ? 'Saving Registration...' : 'Submit Registration Request'}
                     </button>
                   </form>
                 )}
