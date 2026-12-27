@@ -25,6 +25,7 @@ import {
   Check,
 } from 'lucide-react';
 import {buildWhatsAppUrl} from '../lib/catalog';
+import {BuiltInVideoPanel} from './BuiltInVideoPanel';
 import type {ClassSession, ResourceItem} from '../types';
 import {
   clearClassroomStrokes,
@@ -104,6 +105,7 @@ export function LiveClassroomView({
 }: LiveClassroomViewProps) {
   const [stageMode, setStageMode] = useState<'whiteboard' | 'video'>(initialStageMode);
   const [sideTab, setSideTab] = useState<'chat' | 'people' | 'resources'>('chat');
+  const [videoEngine, setVideoEngine] = useState<'builtin' | 'jitsi'>('builtin');
   const [videoServer, setVideoServer] = useState<VideoServerId>('guifi');
   const [videoFrameKey, setVideoFrameKey] = useState(0);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -787,10 +789,29 @@ export function LiveClassroomView({
           ) : (
             <div className="flex-1 bg-[#13201B] flex flex-col">
               {session.meetingProvider === 'Jitsi Built-In' ? (
+                videoEngine === 'builtin' ? (
+                  <BuiltInVideoPanel
+                    roomId={roomId}
+                    subject={session.subject}
+                    courseTitle={session.courseTitle}
+                    userId={userId}
+                    userName={userName}
+                    userRole={userRole}
+                    isAuthenticated={isAuthenticated}
+                    onSwitchToJitsi={() => setVideoEngine('jitsi')}
+                  />
+                ) : (
                 <div className="flex-1 flex flex-col">
                   {/* Video Controls Bar */}
                   <div className="px-3 sm:px-4 py-2.5 bg-[#0D1713] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-white/85">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setVideoEngine('builtin')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0F4C3A] hover:bg-[#14634C] rounded cursor-pointer whitespace-nowrap"
+                      >
+                        ← Built-In Video
+                      </button>
                       <span className="font-semibold text-white whitespace-nowrap">{session.subject}</span>
                       <select
                         aria-label="Choose video server"
@@ -899,6 +920,7 @@ export function LiveClassroomView({
                     className="w-full flex-1 min-h-[420px] sm:min-h-[500px] border-0 bg-[#0D1713]"
                   />
                 </div>
+                )
               ) : (
                 <div className="flex-1 flex items-center justify-center p-6 sm:p-8">
                   <div className="max-w-md w-full bg-white rounded-lg p-6 sm:p-8 text-center space-y-4">

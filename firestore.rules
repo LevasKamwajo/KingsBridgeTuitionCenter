@@ -366,6 +366,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidVideoPeer(data) {
+      return data.keys().hasAll(['uid', 'name', 'role', 'audioOnly', 'micMuted', 'camOff', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'role', 'audioOnly', 'micMuted', 'camOff', 'updatedAt'])
+        && isValidId(data.uid)
+        && isNonEmptyStr(data.name, 1, 80)
+        && isNonEmptyStr(data.role, 1, 40)
+        && data.audioOnly is bool
+        && data.micMuted is bool
+        && data.camOff is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWebRtcSignal(data) {
+      return data.keys().hasAll(['fromUid', 'toUid', 'fromName', 'fromRole', 'type', 'sdp', 'createdAt'])
+        && data.keys().hasOnly(['fromUid', 'toUid', 'fromName', 'fromRole', 'type', 'sdp', 'createdAt'])
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && isNonEmptyStr(data.fromName, 1, 80)
+        && isNonEmptyStr(data.fromRole, 1, 40)
+        && data.type in ['offer', 'answer', 'hangup']
+        && isStrMax(data.sdp, 24000)
+        && data.createdAt is timestamp;
+    }
+
     // Users collection (PII isolated to owner or admin)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
@@ -703,6 +727,38 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'color', 'handRaised', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(roomId) && isValidId(participantUid)
           && (request.auth.uid == participantUid || isAdmin());
+      }
+
+      match /videoPeers/{peerUid} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(peerUid);
+        allow list: if isSignedIn() && isValidId(roomId);
+        allow create: if isSignedIn() && isValidId(roomId) && isValidId(peerUid)
+          && request.auth.uid == peerUid
+          && isValidVideoPeer(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(roomId) && isValidId(peerUid)
+          && request.auth.uid == peerUid
+          && isValidVideoPeer(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'audioOnly', 'micMuted', 'camOff', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(peerUid)
+          && (request.auth.uid == peerUid || isAdmin());
+      }
+
+      match /signals/{signalId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(signalId)
+          && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && isValidId(roomId)
+          && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
+        allow create: if isSignedIn() && isValidId(roomId) && isValidId(signalId)
+          && isValidWebRtcSignal(incoming())
+          && incoming().fromUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(signalId)
+          && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
       }
     }
   }

@@ -336,6 +336,36 @@
         "updatedAt": {"type": "string", "format": "date-time"}
       },
       "required": ["uid", "name", "role", "color", "handRaised", "updatedAt"]
+    },
+    "VideoPeer": {
+      "title": "VideoPeer",
+      "description": "Active participant inside the built-in live video call.",
+      "type": "object",
+      "properties": {
+        "uid": {"type": "string", "maxLength": 128},
+        "name": {"type": "string", "minLength": 1, "maxLength": 80},
+        "role": {"type": "string", "minLength": 1, "maxLength": 40},
+        "audioOnly": {"type": "boolean"},
+        "micMuted": {"type": "boolean"},
+        "camOff": {"type": "boolean"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["uid", "name", "role", "audioOnly", "micMuted", "camOff", "updatedAt"]
+    },
+    "WebRtcSignal": {
+      "title": "WebRtcSignal",
+      "description": "Single-document WebRTC SDP offer/answer/hangup signal between two classroom peers.",
+      "type": "object",
+      "properties": {
+        "fromUid": {"type": "string", "maxLength": 128},
+        "toUid": {"type": "string", "maxLength": 128},
+        "fromName": {"type": "string", "minLength": 1, "maxLength": 80},
+        "fromRole": {"type": "string", "minLength": 1, "maxLength": 40},
+        "type": {"type": "string", "enum": ["offer", "answer", "hangup"]},
+        "sdp": {"type": "string", "maxLength": 24000},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["fromUid", "toUid", "fromName", "fromRole", "type", "sdp", "createdAt"]
     }
   },
   "firestore": {
@@ -414,6 +444,14 @@
     "/classRooms/{roomId}/participants/{participantUid}": {
       "schema": {"$ref": "#/entities/RoomParticipant"},
       "description": "Active classroom participants and raise-hand state."
+    },
+    "/classRooms/{roomId}/videoPeers/{peerUid}": {
+      "schema": {"$ref": "#/entities/VideoPeer"},
+      "description": "Active built-in WebRTC live video call participants."
+    },
+    "/classRooms/{roomId}/signals/{signalId}": {
+      "schema": {"$ref": "#/entities/WebRtcSignal"},
+      "description": "Peer-to-peer WebRTC SDP offer/answer/hangup signaling messages."
     }
   }
 }
