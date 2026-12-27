@@ -53,6 +53,7 @@ interface RemoteTile {
   audioOnly: boolean;
   connState: string;
   isHost: boolean;
+  isBroadcasting: boolean;
 }
 
 function isHostRole(role: string): boolean {
@@ -65,6 +66,10 @@ function isHostRole(role: string): boolean {
     lower.includes('head of') ||
     lower.includes('coordinator')
   );
+}
+
+function isBroadcastingPeer(peer: Pick<VideoPeerPresence, 'camOff' | 'micMuted'>): boolean {
+  return !peer.camOff || !peer.micMuted;
 }
 
 function RemoteVideoTile({
@@ -134,10 +139,10 @@ function RemoteVideoTile({
       )}
       <audio ref={audioRef} autoPlay playsInline muted={speakerMuted} className="hidden" />
       <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-2">
-        {tile.isHost ? (
+        {tile.isHost || tile.isBroadcasting ? (
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-[#B42318] text-white rounded">
             <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-            Live Teacher
+            {tile.isHost ? 'Live Teacher' : 'Live'}
           </span>
         ) : (
           <span />
@@ -216,10 +221,15 @@ export function BuiltInVideoPanel({
         audioOnly: meta.audioOnly,
         connState: peerStatesRef.current.get(uid) || 'connecting',
         isHost: isHostRole(meta.role),
+        isBroadcasting: isBroadcastingPeer(meta),
       });
     });
-    // Put live host/tutor first
-    tiles.sort((a, b) => Number(b.isHost) - Number(a.isHost));
+    // Put active broadcasters first, then hosts/tutors
+    tiles.sort((a, b) => {
+      const broadcastDiff = Number(b.isBroadcasting) - Number(a.isBroadcasting);
+      if (broadcastDiff !== 0) return broadcastDiff;
+      return Number(b.isHost) - Number(a.isHost);
+    });
     setRemoteTiles(tiles);
   }, [userId]);
 
@@ -386,8 +396,8 @@ export function BuiltInVideoPanel({
         if (inCallRef.current) {
           peers.forEach((peer) => {
             if (peer.uid === userId) return;
-            // In watch-only mode, only connect to live hosts/teachers or speakers to save bandwidth
-            if (watchOnlyRef.current && !isHostRole(peer.role) && peer.camOff && peer.micMuted) {
+            // In watch-only mode, only connect to active broadcasters to save bandwidth
+            if (watchOnlyRef.current && !isBroadcastingPeer(peer)) {
               return;
             }
             if (userId > peer.uid && !peersRef.current.has(peer.uid)) {
@@ -496,7 +506,7 @@ export function BuiltInVideoPanel({
       });
 
       peerMetaRef.current.forEach((peer) => {
-        if (peer.uid !== userId && userId > peer.uid) {
+        if (peer.uid !== userId && userId > peer.uid && isBroadcastingPeer(peer)) {
           void sendOfferTo(peer);
         }
       });
@@ -673,9 +683,13 @@ export function BuiltInVideoPanel({
     });
   };
 
-  const liveTeachers = waitingPeers.filter((p) => isHostRole(p.role));
-  const viewerCount = waitingPeers.filter((p) => !isHostRole(p.role)).length;
-  const featuredHostTile = remoteTiles.find((t) => t.isHost) || remoteTiles[0];
+  const liveBroadcasters = waitingPeers.filter((p) => isBroadcastingPeer(p));
+  const viewerCount = waitingPeers.filter((p) => !isBroadcastingPeer(p)).length;
+  const featuredHostTile =
+    remoteTiles.find((t) => t.isBroadcasting && t.isHost) ||
+    remoteTiles.find((t) => t.isBroadcasting) ||
+    remoteTiles.find((t) => t.isHost) ||
+    remoteTiles[0];
   const secondaryTiles = featuredHostTile ? remoteTiles.filter((t) => t.uid !== featuredHostTile.uid) : [];
 
   const portalLink = `${window.location.origin}${window.location.pathname}`;
@@ -705,10 +719,10 @@ export function BuiltInVideoPanel({
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               Live
             </span>
-          ) : liveTeachers.length > 0 ? (
+          ) : liveBroadcasters.length > 0 ? (
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold uppercase bg-[#B42318] text-white rounded whitespace-nowrap">
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-              Teacher Live
+              Live Now
             </span>
           ) : null}
           <span className="font-semibold text-white whitespace-nowrap">{subject}</span>
@@ -756,13 +770,60 @@ export function BuiltInVideoPanel({
           <div className="max-w-md w-full bg-white rounded-xl p-6 sm:p-8 text-center space-y-5 shadow-lg">
             <div
               className={`w-14 h-14 mx-auto rounded-full flex items-center justify-center ${
-                isStaff || liveTeachers.length > 0 ? 'bg-[#FEF3F2] text-[#B42318]' : 'bg-[#E8F0ED] text-[#0F4C3A]'
+                isStaff || liveBroadcasters.length > 0 ? 'bg-[#FEF3F2] text-[#B42318]' : 'bg-[#E8F0ED] text-[#0F4C3A]'
               }`}
             >
-              {isStaff ? <Radio className="w-7 h-7" /> : <Video className="w-7 h-7" />}
+              {isStaff || liveBroadcasters.length > 0 ? <Radio className="w-7 h-7" /> : <Video className="w-7 h-7" />}
             </div>
 
-            {isStaff ? (
+            {liveBroadcasters.length > 0 ? (
+              <>
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-[#B42318] text-white rounded">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    Live Now
+                  </div>
+                  <h2 className="font-serif text-2xl font-semibold text-[#13201B]">Join {subject} Live</h2>
+                  <p className="text-sm font-medium text-[#0F4C3A]">
+                    {liveBroadcasters[0].name} is live right now! Tap below to watch and listen.
+                  </p>
+                </div>
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={() => void handleWatchOnly()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-[#B42318] text-white rounded-lg hover:bg-[#912018] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4" />
+                    {joining ? 'Joining Live Class...' : 'Watch Live Class'}
+                  </button>
+                  {isStaff ? (
+                    <button
+                      type="button"
+                      disabled={joining}
+                      onClick={() => void handleStartBroadcast(false)}
+                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold border border-[#0F4C3A]/30 text-[#0F4C3A] bg-[#F9F9F7] rounded-lg hover:bg-[#E8F0ED] disabled:opacity-60 cursor-pointer"
+                    >
+                      <Video className="w-4 h-4" />
+                      Join With Mic &amp; Camera
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={() => void handleStartBroadcast(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold border border-[#E2E5DE] text-[#13201B] bg-[#F9F9F7] rounded-lg hover:bg-[#F1F2EE] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Mic className="w-4 h-4" />
+                    Join With Mic ({isStaff ? 'Voice Only' : 'Speak in Class'})
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#52605A] leading-relaxed">
+                  <strong>Watch Live Class</strong> needs no camera or mic permission and saves mobile data. Ask questions anytime in the Chat panel!
+                </p>
+              </>
+            ) : isStaff ? (
               <>
                 <div className="space-y-1.5">
                   <h2 className="font-serif text-2xl font-semibold text-[#13201B]">Go Live — {subject}</h2>
@@ -798,15 +859,9 @@ export function BuiltInVideoPanel({
               <>
                 <div className="space-y-1.5">
                   <h2 className="font-serif text-2xl font-semibold text-[#13201B]">Watch {subject} Live</h2>
-                  {liveTeachers.length > 0 ? (
-                    <p className="text-sm font-medium text-[#0F4C3A]">
-                      {liveTeachers[0].name} is teaching live right now! Tap below to watch and listen.
-                    </p>
-                  ) : (
-                    <p className="text-sm text-[#52605A]">
-                      Tap <strong>Watch Live Class</strong> to wait inside the room — your tutor&apos;s video will appear automatically when they go live.
-                    </p>
-                  )}
+                  <p className="text-sm text-[#52605A]">
+                    Tap <strong>Watch Live Class</strong> to wait inside the room — your tutor&apos;s video will appear automatically when they go live.
+                  </p>
                 </div>
                 <div className="space-y-2.5 pt-1">
                   <button

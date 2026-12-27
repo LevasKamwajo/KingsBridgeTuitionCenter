@@ -2058,13 +2058,19 @@ export function PortalView({
                               type="button"
                               onClick={() => onOpenClassroom(sess, 'video')}
                               className={`inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-md cursor-pointer ${
-                                sess.status === 'Live' && !isStaff
+                                sess.status === 'Live'
                                   ? 'bg-[#B42318] text-white hover:bg-[#912018]'
                                   : 'border border-[#0F4C3A] text-[#0F4C3A] hover:bg-[#E8F0ED]'
                               }`}
                             >
                               <Video className="w-3.5 h-3.5" />
-                              {isStaff ? 'Go Live' : sess.status === 'Live' ? 'Watch Live' : 'Live Class'}
+                              {sess.status === 'Live'
+                                ? isStaff
+                                  ? 'Join Live Class'
+                                  : 'Watch Live'
+                                : isStaff
+                                  ? 'Go Live'
+                                  : 'Live Class'}
                             </button>
                             <button
                               type="button"
