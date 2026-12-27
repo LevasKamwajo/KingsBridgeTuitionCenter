@@ -15,6 +15,7 @@ import {
   fetchPublicTutors,
   logAttendance,
   saveQuizAttempt,
+  updateSessionStatus,
 } from './lib/firestoreService';
 import {PREVIEW_RESOURCES, PREVIEW_SESSION, PUBLIC_COURSES_FALLBACK, canLearnerAttendSession} from './lib/catalog';
 import {ErrorBoundary} from './components/ErrorBoundary';
@@ -224,6 +225,20 @@ export default function App() {
     await loadPortal(profile);
   };
 
+  const handleSetActiveSessionStatus = async (nextStatus: 'Live' | 'Completed') => {
+    const targetId = activeSession.id;
+    setActiveSession((prev) => ({...prev, status: nextStatus}));
+    setSessions((prev) => prev.map((s) => (s.id === targetId ? {...s, status: nextStatus} : s)));
+    if (profile && isStaff && targetId && !targetId.startsWith('instant-') && targetId !== 'preview-session') {
+      try {
+        await updateSessionStatus(targetId, nextStatus);
+        void loadPortal(profile);
+      } catch (err) {
+        console.error('Could not update session status:', err);
+      }
+    }
+  };
+
   return (
     <ErrorBoundary>
       {authError && view === 'public' && (
@@ -243,7 +258,10 @@ export default function App() {
           onSignOut={profile ? handleSignOut : undefined}
           isAuthenticated={Boolean(profile)}
           isStaff={isStaff}
+          isAdmin={isAdmin}
           onLogAttendance={profile ? handleClassroomAttendance : undefined}
+          onStartLiveClass={isStaff ? () => handleSetActiveSessionStatus('Live') : undefined}
+          onEndLiveClass={isStaff ? () => handleSetActiveSessionStatus('Completed') : undefined}
           initialStageMode={classroomStageMode}
         />
       ) : view === 'quizzes' ? (

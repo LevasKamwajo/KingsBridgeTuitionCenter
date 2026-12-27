@@ -2171,7 +2171,7 @@ export function PortalView({
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2E5DE]">
                         <span className="font-mono text-xs text-[#52605A]">Room: {sess.roomId}</span>
                         {isStaff || allowed ? (
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => onOpenClassroom(sess, 'video')}
@@ -2190,6 +2190,27 @@ export function PortalView({
                                   ? 'Go Live'
                                   : 'Live Class'}
                             </button>
+                            {isStaff && sess.status === 'Live' && !sess.id.startsWith('instant-') && sess.id !== 'preview-session' && (
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={async () => {
+                                  setActionBusy(true);
+                                  try {
+                                    await updateSessionStatus(sess.id, 'Completed');
+                                    notify(`${sess.courseTitle} marked as ended.`);
+                                    await onRefresh();
+                                  } catch {
+                                    notify('Could not end live status. Check your connection and try again.');
+                                  } finally {
+                                    setActionBusy(false);
+                                  }
+                                }}
+                                className="px-3 py-2 text-xs font-semibold border border-[#B42318]/40 text-[#B42318] bg-[#FEF3F2] hover:bg-[#FEE4E2] rounded-md disabled:opacity-60 cursor-pointer"
+                              >
+                                End Live
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => onOpenClassroom(sess, 'whiteboard')}

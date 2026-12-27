@@ -47,9 +47,12 @@ interface BuiltInVideoPanelProps {
   userName: string;
   userRole: string;
   isStaff?: boolean;
+  isAdmin?: boolean;
   isAuthenticated: boolean;
   onSwitchToJitsi: () => void;
   onCallStateChange?: (state: VideoCallState) => void;
+  onStartLiveClass?: () => Promise<void> | void;
+  onEndLiveClass?: () => Promise<void> | void;
 }
 
 interface RemoteTile {
@@ -199,9 +202,12 @@ export function BuiltInVideoPanel({
   userName,
   userRole,
   isStaff = false,
+  isAdmin = false,
   isAuthenticated,
   onSwitchToJitsi,
   onCallStateChange,
+  onStartLiveClass,
+  onEndLiveClass,
 }: BuiltInVideoPanelProps) {
   const [inCall, setInCall] = useState(false);
   const [watchOnly, setWatchOnly] = useState(false);
@@ -213,6 +219,7 @@ export function BuiltInVideoPanel({
   const [sharingScreen, setSharingScreen] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [errorMsg, setErrorMsg] = useState('');
+  const [endedNotice, setEndedNotice] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
 
   const [waitingPeers, setWaitingPeers] = useState<VideoPeerPresence[]>([]);
@@ -228,6 +235,13 @@ export function BuiltInVideoPanel({
   const offeredToRef = useRef<Set<string>>(new Set());
   const inCallRef = useRef(false);
   const watchOnlyRef = useRef(false);
+  const onStartLiveClassRef = useRef(onStartLiveClass);
+  const onEndLiveClassRef = useRef(onEndLiveClass);
+
+  useEffect(() => {
+    onStartLiveClassRef.current = onStartLiveClass;
+    onEndLiveClassRef.current = onEndLiveClass;
+  }, [onEndLiveClass, onStartLiveClass]);
 
   const syncTiles = useCallback(() => {
     const tiles: RemoteTile[] = [];
@@ -424,16 +438,19 @@ export function BuiltInVideoPanel({
     if (!isAuthenticated) return;
     const unsub = subscribeToVideoPeers(
       roomId,
-      (peers) => {
-        setWaitingPeers(peers.filter((p) => p.uid !== userId));
-        const activeIds = new Set(peers.map((p) => p.uid));
-        peerMetaRef.current = new Map(peers.map((p) => [p.uid, p]));
+      (rawPeers) => {
+        // Ignore forgotten/crashed peer docs older than 4 hours so they don't keep showing "Live Now"
+        const freshPeers = rawPeers.filter((p) => p.uid === userId || Date.now() - p.updatedAt < 4 * 60 * 60 * 1000);
+        setWaitingPeers(freshPeers.filter((p) => p.uid !== userId));
+        const activeIds = new Set(freshPeers.map((p) => p.uid));
+        peerMetaRef.current = new Map(freshPeers.map((p) => [p.uid, p]));
 
         Array.from(peersRef.current.keys()).forEach((existingUid) => {
           if (!activeIds.has(existingUid)) {
             closePeer(existingUid);
           }
         });
+        const peers = freshPeers;
 
         // Deterministic offerer avoids glare: higher UID sends offer
         if (inCallRef.current) {
@@ -475,29 +492,20 @@ export function BuiltInVideoPanel({
   }, [inCall, sharingScreen, camOff, audioOnly]);
 
   const stopAllMediaAndPeers = useCallback(
-    async (notifyLeave: boolean) => {
+    async (notifyLeave: boolean, markEnded = false) => {
       inCallRef.current = false;
       watchOnlyRef.current = false;
       setInCall(false);
       setWatchOnly(false);
       setSharingScreen(false);
 
-      if (notifyLeave && isAuthenticated) {
-        const peerIds = Array.from(peersRef.current.keys());
-        await Promise.all(
-          peerIds.map((toUid) =>
-            sendWebRtcSignal(roomId, {
-              fromUid: userId,
-              toUid,
-              fromName: userName,
-              fromRole: userRole,
-              type: 'hangup',
-              sdp: '',
-            }).catch(() => {}),
-          ),
-        );
-        await removeVideoPeer(roomId, userId);
-      }
+      const peerIds = Array.from(peersRef.current.keys());
+      const staleBroadcasterIds =
+        markEnded && isAdmin
+          ? Array.from(peerMetaRef.current.values())
+              .filter((p) => p.uid !== userId && isBroadcastingPeer(p))
+              .map((p) => p.uid)
+          : [];
 
       peersRef.current.forEach((pc) => pc.close());
       peersRef.current.clear();
@@ -510,15 +518,53 @@ export function BuiltInVideoPanel({
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
       setRemoteTiles([]);
+
+      if (notifyLeave && isAuthenticated) {
+        // Delete own presence FIRST so room immediately stops showing "Live Now"
+        const cleanupTasks: Promise<unknown>[] = [
+          removeVideoPeer(roomId, userId),
+          ...staleBroadcasterIds.map((uid) => removeVideoPeer(roomId, uid)),
+          ...peerIds.map((toUid) =>
+            sendWebRtcSignal(roomId, {
+              fromUid: userId,
+              toUid,
+              fromName: userName,
+              fromRole: userRole,
+              type: 'hangup',
+              sdp: '',
+            }).catch(() => {}),
+          ),
+        ];
+        if (markEnded) {
+          peerMetaRef.current.delete(userId);
+          staleBroadcasterIds.forEach((uid) => peerMetaRef.current.delete(uid));
+          setWaitingPeers((prev) => prev.filter((p) => !staleBroadcasterIds.includes(p.uid)));
+          cleanupTasks.push(Promise.resolve(onEndLiveClassRef.current?.()).catch(() => {}));
+          setEndedNotice('Live class ended. Learners now see this class as ended.');
+        }
+        await Promise.allSettled(cleanupTasks);
+      } else if (markEnded) {
+        await Promise.resolve(onEndLiveClassRef.current?.()).catch(() => {});
+        setEndedNotice('Live class ended.');
+      }
     },
-    [isAuthenticated, roomId, userId, userName, userRole],
+    [isAdmin, isAuthenticated, roomId, userId, userName, userRole],
   );
 
   useEffect(() => {
-    return () => {
-      void stopAllMediaAndPeers(true);
+    const handleUnload = () => {
+      if (inCallRef.current && isAuthenticated) {
+        void removeVideoPeer(roomId, userId);
+      }
     };
-  }, [stopAllMediaAndPeers]);
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+      void stopAllMediaAndPeers(true, false);
+    };
+  }, [isAuthenticated, roomId, stopAllMediaAndPeers, userId]);
 
   // Learner Watch-Only entry (no camera or mic permissions needed!)
   const handleWatchOnly = async () => {
@@ -564,6 +610,7 @@ export function BuiltInVideoPanel({
   // Teacher Go Live OR Learner Join with Mic/Camera
   const handleStartBroadcast = async (voiceOnly: boolean) => {
     setErrorMsg('');
+    setEndedNotice('');
     if (!isAuthenticated) {
       setErrorMsg('Please sign in through the KingsBridge Portal to go live.');
       return;
@@ -602,6 +649,10 @@ export function BuiltInVideoPanel({
         micMuted: false,
         camOff: voiceOnly,
       });
+
+      if (isStaff) {
+        void Promise.resolve(onStartLiveClassRef.current?.()).catch(() => {});
+      }
 
       peerMetaRef.current.forEach((peer) => {
         if (peer.uid !== userId && userId > peer.uid) {
@@ -823,6 +874,12 @@ export function BuiltInVideoPanel({
       {errorMsg && (
         <div className="px-4 py-2.5 bg-[#FEF3F2] border-b border-[#B42318]/30 text-xs font-medium text-[#B42318]">
           {errorMsg}
+        </div>
+      )}
+
+      {endedNotice && !inCall && (
+        <div className="px-4 py-2.5 bg-[#E8F0ED] border-b border-[#0F4C3A]/20 text-xs font-medium text-[#0F4C3A]">
+          {endedNotice}
         </div>
       )}
 
@@ -1156,7 +1213,7 @@ export function BuiltInVideoPanel({
 
             <button
               type="button"
-              onClick={() => void stopAllMediaAndPeers(true)}
+              onClick={() => void stopAllMediaAndPeers(true, isStaff)}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#B42318] text-white hover:bg-[#912018] rounded-lg cursor-pointer"
             >
               <PhoneOff className="w-4 h-4" />
