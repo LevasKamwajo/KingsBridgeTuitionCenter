@@ -1,8 +1,8 @@
 import React, {useState} from 'react';
-import {ArrowRight, CheckCircle2, LogOut, Menu, X} from 'lucide-react';
+import {ArrowRight, CheckCircle2, LogOut, Menu, Smartphone, X} from 'lucide-react';
 import {ASSETS, CENTER_CONTACT, LEARNER_LEVELS, TUTOR_PROFILES, buildWhatsAppUrl, formatCurrency} from '../lib/catalog';
 import {submitPublicInquiry} from '../lib/firestoreService';
-import {PWAInstallButton} from './PWAInstallButton';
+import {LIVE_APP_URL, PWAInstallButton} from './PWAInstallButton';
 import type {ClassFormat, Course, PublicTutor, SubjectCategory} from '../types';
 
 interface PublicViewProps {
@@ -173,7 +173,7 @@ export function PublicView({
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <div className="hidden sm:block">
-              <PWAInstallButton compact />
+              <PWAInstallButton compact alwaysShow label="Get App" />
             </div>
             <button
               type="button"
@@ -228,6 +228,9 @@ export function PublicView({
             <a href="#book-trial" onClick={() => setMobileMenuOpen(false)} className="block text-sm font-medium py-1">
               Book Trial
             </a>
+            <div className="pt-1">
+              <PWAInstallButton alwaysShow fullWidth label="Install Mobile App" />
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -823,6 +826,37 @@ export function PublicView({
                   </form>
                 )}
               </div>
+            </div>
+          </div>
+        </section>
+        {/* Mobile App Install Band */}
+        <section id="mobile-app" className="bg-[#0F4C3A] text-[#F9F9F7]">
+          <div className="max-w-7xl mx-auto px-6 py-12 sm:py-14 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="space-y-2 max-w-2xl">
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-[#E8F0ED]">
+                <Smartphone className="w-3.5 h-3.5" />
+                Android &amp; iPhone App
+              </p>
+              <h2 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+                Install the KingsBridge App on your phone
+              </h2>
+              <p className="text-sm text-[#E8F0ED]/90 leading-relaxed">
+                Runs straight from your home screen and stays 100% synced live with this website — same students, live video classes, whiteboard, grades, ECZ quizzes (works offline), and Mobile Money receipts.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <PWAInstallButton alwaysShow label="Install Mobile App" />
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  `Install the KingsBridge Tuition Center App on your phone (Android or iPhone)!\nOpen: ${LIVE_APP_URL}\n\nTap the browser menu and select "Install app" or "Add to Home Screen".`,
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-white/40 text-white rounded-md hover:bg-white/10 transition-colors whitespace-nowrap"
+              >
+                Share App on WhatsApp
+                <ArrowRight className="w-3.5 h-3.5" />
+              </a>
             </div>
           </div>
         </section>

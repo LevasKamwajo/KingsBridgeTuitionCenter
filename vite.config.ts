@@ -25,6 +25,23 @@ export default defineConfig(() => {
           display: 'standalone',
           start_url: base,
           scope: base,
+          categories: ['education'],
+          shortcuts: [
+            {
+              name: 'Open Portal',
+              short_name: 'Portal',
+              description: 'Students, live classes, grades & MoMo fees',
+              url: `${base}?view=portal`,
+              icons: [{src: `${base}pwa-192x192.png`, sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'ECZ Quizzes',
+              short_name: 'Quizzes',
+              description: 'Practice ECZ past-paper quizzes offline',
+              url: `${base}?view=quizzes`,
+              icons: [{src: `${base}pwa-192x192.png`, sizes: '192x192', type: 'image/png'}],
+            },
+          ],
           icons: [
             {
               src: `${base}pwa-192x192.png`,

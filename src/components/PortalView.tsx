@@ -1387,7 +1387,7 @@ export function PortalView({
         </nav>
 
         <div className="p-4 border-t border-[#E2E5DE] space-y-3">
-          <PWAInstallButton compact />
+          <PWAInstallButton compact alwaysShow fullWidth label="Install Mobile App" />
           <div className="min-w-0">
             <p className="text-sm font-semibold text-[#13201B] truncate">{profile.displayName}</p>
             <p className="text-xs text-[#52605A] truncate">

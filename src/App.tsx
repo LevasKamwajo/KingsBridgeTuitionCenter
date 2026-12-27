@@ -78,6 +78,12 @@ export default function App() {
     void fetchPublicTutors().then((remote) => {
       setPublicTutors(remote);
     });
+    const requestedView = new URLSearchParams(window.location.search).get('view');
+    if (requestedView === 'quizzes') {
+      setView('quizzes');
+    } else if (requestedView === 'portal') {
+      setView('portal');
+    }
   }, []);
 
   const isAdmin = Boolean(
