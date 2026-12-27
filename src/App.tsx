@@ -236,6 +236,7 @@ export default function App() {
           onBack={() => setView(profile ? 'portal' : 'public')}
           onSignOut={profile ? handleSignOut : undefined}
           isAuthenticated={Boolean(profile)}
+          isStaff={isStaff}
           onLogAttendance={profile ? handleClassroomAttendance : undefined}
           initialStageMode={classroomStageMode}
         />

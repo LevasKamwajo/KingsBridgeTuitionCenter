@@ -3,13 +3,17 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Eye,
+  Maximize2,
   Mic,
   MicOff,
   MonitorUp,
   PhoneOff,
+  Radio,
   RefreshCw,
   SwitchCamera,
-  Users,
+  Volume2,
+  VolumeX,
   Video,
   VideoOff,
 } from 'lucide-react';
@@ -34,6 +38,7 @@ interface BuiltInVideoPanelProps {
   userId: string;
   userName: string;
   userRole: string;
+  isStaff?: boolean;
   isAuthenticated: boolean;
   onSwitchToJitsi: () => void;
 }
@@ -47,56 +52,112 @@ interface RemoteTile {
   camOff: boolean;
   audioOnly: boolean;
   connState: string;
+  isHost: boolean;
 }
 
-function RemoteVideoTile({tile}: {tile: RemoteTile}) {
+function isHostRole(role: string): boolean {
+  const lower = (role || '').toLowerCase();
+  return (
+    lower.includes('director') ||
+    lower.includes('admin') ||
+    lower.includes('tutor') ||
+    lower.includes('developer') ||
+    lower.includes('head of') ||
+    lower.includes('coordinator')
+  );
+}
+
+function RemoteVideoTile({
+  tile,
+  speakerMuted,
+  isFeatured = false,
+}: {
+  tile: RemoteTile;
+  speakerMuted: boolean;
+  isFeatured?: boolean;
+}) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const hasVideoTrack = Boolean(tile.stream && tile.stream.getVideoTracks().length > 0 && !tile.camOff && !tile.audioOnly);
 
   useEffect(() => {
-    const hasVideo = Boolean(tile.stream && tile.stream.getVideoTracks().length > 0 && !tile.camOff && !tile.audioOnly);
-    if (videoRef.current && tile.stream && hasVideo) {
+    if (videoRef.current && tile.stream && hasVideoTrack) {
       videoRef.current.srcObject = tile.stream;
     }
     if (audioRef.current && tile.stream) {
       audioRef.current.srcObject = tile.stream;
+      audioRef.current.muted = speakerMuted;
+      void audioRef.current.play().catch(() => {});
     }
-  }, [tile.stream, tile.camOff, tile.audioOnly]);
+  }, [tile.stream, hasVideoTrack, speakerMuted]);
 
-  const showVideo = Boolean(tile.stream && tile.stream.getVideoTracks().length > 0 && !tile.camOff && !tile.audioOnly);
+  const handleFullScreen = () => {
+    const el = videoRef.current || containerRef.current;
+    if (el && el.requestFullscreen) {
+      void el.requestFullscreen().catch(() => {});
+    }
+  };
 
   return (
-    <div className="relative bg-[#0D1713] border border-white/10 rounded-lg overflow-hidden aspect-video flex items-center justify-center">
-      {showVideo ? (
+    <div
+      ref={containerRef}
+      className={`relative bg-[#0D1713] border border-white/10 rounded-lg overflow-hidden flex items-center justify-center ${
+        isFeatured ? 'w-full min-h-[300px] sm:min-h-[420px] flex-1' : 'aspect-video'
+      }`}
+    >
+      {hasVideoTrack ? (
         <video
           ref={videoRef}
           autoPlay
           playsInline
-          className="w-full h-full object-cover"
+          muted
+          className="w-full h-full object-contain bg-black"
         />
       ) : (
-        <div className="flex flex-col items-center gap-2 text-white/80 p-4 text-center">
-          <div className="w-14 h-14 rounded-full bg-[#0F4C3A] border border-white/20 flex items-center justify-center font-serif text-xl font-semibold text-white">
-            {tile.name.trim().slice(0, 1).toUpperCase() || 'K'}
+        <div className="flex flex-col items-center gap-2 text-white/80 p-6 text-center">
+          <div className="w-16 h-16 rounded-full bg-[#0F4C3A] border border-white/20 flex items-center justify-center font-serif text-2xl font-semibold text-white">
+            {tile.name.trim().slice(0, 1).toUpperCase() || 'T'}
           </div>
-          <p className="text-xs font-medium text-white/90">{tile.name}</p>
-          <p className="text-[11px] text-white/60">
+          <p className="text-sm font-semibold text-white/95">{tile.name}</p>
+          <p className="text-xs text-white/65">
             {tile.connState === 'connected'
               ? tile.audioOnly
-                ? 'Voice only'
-                : 'Camera off'
+                ? 'Live voice broadcast'
+                : 'Camera paused'
               : tile.connState === 'failed'
-                ? 'Network blocked — try Switch to Jitsi'
-                : 'Connecting audio/video...'}
+                ? 'Connection blocked by network — tap Reconnect or try Jitsi Backup'
+                : 'Connecting live stream...'}
           </p>
         </div>
       )}
-      <audio ref={audioRef} autoPlay playsInline className="hidden" />
+      <audio ref={audioRef} autoPlay playsInline muted={speakerMuted} className="hidden" />
+      <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-2">
+        {tile.isHost ? (
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-[#B42318] text-white rounded">
+            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+            Live Teacher
+          </span>
+        ) : (
+          <span />
+        )}
+        {hasVideoTrack && (
+          <button
+            type="button"
+            onClick={handleFullScreen}
+            title="Full screen"
+            className="p-1.5 rounded bg-black/60 text-white hover:bg-black/80 cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
       <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2">
-        <span className="px-2 py-0.5 text-[11px] font-medium bg-black/60 text-white rounded truncate">
+        <span className="px-2 py-0.5 text-[11px] font-medium bg-black/65 text-white rounded truncate">
           {tile.name} · {tile.role}
         </span>
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60 text-white/90">
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/65 text-white/90">
           {tile.micMuted ? <MicOff className="w-3 h-3 text-[#FDA29B]" /> : <Mic className="w-3 h-3 text-[#6CE9A6]" />}
         </span>
       </div>
@@ -111,14 +172,17 @@ export function BuiltInVideoPanel({
   userId,
   userName,
   userRole,
+  isStaff = false,
   isAuthenticated,
   onSwitchToJitsi,
 }: BuiltInVideoPanelProps) {
   const [inCall, setInCall] = useState(false);
+  const [watchOnly, setWatchOnly] = useState(false);
   const [joining, setJoining] = useState(false);
   const [audioOnly, setAudioOnly] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
   const [sharingScreen, setSharingScreen] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [errorMsg, setErrorMsg] = useState('');
@@ -136,6 +200,7 @@ export function BuiltInVideoPanel({
   const peerMetaRef = useRef<Map<string, VideoPeerPresence>>(new Map());
   const offeredToRef = useRef<Set<string>>(new Set());
   const inCallRef = useRef(false);
+  const watchOnlyRef = useRef(false);
 
   const syncTiles = useCallback(() => {
     const tiles: RemoteTile[] = [];
@@ -150,8 +215,11 @@ export function BuiltInVideoPanel({
         camOff: meta.camOff,
         audioOnly: meta.audioOnly,
         connState: peerStatesRef.current.get(uid) || 'connecting',
+        isHost: isHostRole(meta.role),
       });
     });
+    // Put live host/tutor first
+    tiles.sort((a, b) => Number(b.isHost) - Number(a.isHost));
     setRemoteTiles(tiles);
   }, [userId]);
 
@@ -170,27 +238,36 @@ export function BuiltInVideoPanel({
     [syncTiles],
   );
 
-  const attachLocalTracks = useCallback((pc: RTCPeerConnection) => {
+  const attachLocalTracks = useCallback((pc: RTCPeerConnection, isOffer: boolean) => {
     const localStream = localStreamRef.current;
-    if (!localStream) return;
-    const activeScreenTrack = screenStreamRef.current?.getVideoTracks()[0];
-    localStream.getTracks().forEach((track) => {
-      if (track.kind === 'video' && activeScreenTrack) {
-        pc.addTrack(activeScreenTrack, screenStreamRef.current || localStream);
-      } else {
-        pc.addTrack(track, localStream);
+    if (localStream) {
+      const activeScreenTrack = screenStreamRef.current?.getVideoTracks()[0];
+      localStream.getTracks().forEach((track) => {
+        if (track.kind === 'video' && activeScreenTrack) {
+          pc.addTrack(activeScreenTrack, screenStreamRef.current || localStream);
+        } else {
+          pc.addTrack(track, localStream);
+        }
+      });
+    } else if (isOffer && watchOnlyRef.current) {
+      // Viewer mode: explicitly request to receive teacher video & audio with zero camera/mic needed
+      try {
+        pc.addTransceiver('video', {direction: 'recvonly'});
+        pc.addTransceiver('audio', {direction: 'recvonly'});
+      } catch {
+        // Older browsers rely on offerToReceiveAudio/Video options below
       }
-    });
+    }
   }, []);
 
   const createPeerConnection = useCallback(
-    (peerUid: string): RTCPeerConnection => {
+    (peerUid: string, isOffer: boolean): RTCPeerConnection => {
       const existing = peersRef.current.get(peerUid);
       if (existing) {
         existing.close();
       }
       const pc = new RTCPeerConnection(ICE_SERVERS);
-      attachLocalTracks(pc);
+      attachLocalTracks(pc, isOffer);
 
       const remoteStream = new MediaStream();
       remoteStreamsRef.current.set(peerUid, remoteStream);
@@ -221,7 +298,7 @@ export function BuiltInVideoPanel({
       if (!inCallRef.current || offeredToRef.current.has(peer.uid)) return;
       offeredToRef.current.add(peer.uid);
       try {
-        const pc = createPeerConnection(peer.uid);
+        const pc = createPeerConnection(peer.uid, true);
         const offer = await pc.createOffer({
           offerToReceiveAudio: true,
           offerToReceiveVideo: true,
@@ -247,7 +324,6 @@ export function BuiltInVideoPanel({
 
   const handleIncomingSignal = useCallback(
     async (sig: WebRtcSignalDoc) => {
-      // Ignore stale signals older than 2 minutes
       if (Date.now() - sig.createdAt > 120000) {
         void deleteWebRtcSignal(roomId, sig.id);
         return;
@@ -261,7 +337,7 @@ export function BuiltInVideoPanel({
         if (sig.type === 'hangup') {
           closePeer(sig.fromUid);
         } else if (sig.type === 'offer' && sig.sdp) {
-          const pc = createPeerConnection(sig.fromUid);
+          const pc = createPeerConnection(sig.fromUid, false);
           await pc.setRemoteDescription({type: 'offer', sdp: sig.sdp});
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
@@ -290,7 +366,7 @@ export function BuiltInVideoPanel({
     [closePeer, createPeerConnection, roomId, userId, userName, userRole],
   );
 
-  // Always show who is currently in the video call even before joining
+  // Sync active participants in the live broadcast
   useEffect(() => {
     if (!isAuthenticated) return;
     const unsub = subscribeToVideoPeers(
@@ -300,17 +376,20 @@ export function BuiltInVideoPanel({
         const activeIds = new Set(peers.map((p) => p.uid));
         peerMetaRef.current = new Map(peers.map((p) => [p.uid, p]));
 
-        // Close connections for peers who left
         Array.from(peersRef.current.keys()).forEach((existingUid) => {
           if (!activeIds.has(existingUid)) {
             closePeer(existingUid);
           }
         });
 
-        // Deterministic offerer to avoid glare: higher UID sends the offer
+        // Deterministic offerer avoids glare: higher UID sends offer
         if (inCallRef.current) {
           peers.forEach((peer) => {
             if (peer.uid === userId) return;
+            // In watch-only mode, only connect to live hosts/teachers or speakers to save bandwidth
+            if (watchOnlyRef.current && !isHostRole(peer.role) && peer.camOff && peer.micMuted) {
+              return;
+            }
             if (userId > peer.uid && !peersRef.current.has(peer.uid)) {
               void sendOfferTo(peer);
             }
@@ -323,7 +402,6 @@ export function BuiltInVideoPanel({
     return unsub;
   }, [closePeer, isAuthenticated, roomId, sendOfferTo, syncTiles, userId]);
 
-  // Listen for incoming WebRTC signals only while inside the call
   useEffect(() => {
     if (!isAuthenticated || !inCall) return;
     const unsub = subscribeToIncomingSignals(
@@ -337,7 +415,6 @@ export function BuiltInVideoPanel({
     return unsub;
   }, [handleIncomingSignal, inCall, isAuthenticated, roomId, userId]);
 
-  // Keep local <video> preview attached
   useEffect(() => {
     if (localVideoRef.current && localStreamRef.current) {
       localVideoRef.current.srcObject = screenStreamRef.current || localStreamRef.current;
@@ -347,7 +424,9 @@ export function BuiltInVideoPanel({
   const stopAllMediaAndPeers = useCallback(
     async (notifyLeave: boolean) => {
       inCallRef.current = false;
+      watchOnlyRef.current = false;
       setInCall(false);
+      setWatchOnly(false);
       setSharingScreen(false);
 
       if (notifyLeave && isAuthenticated) {
@@ -382,17 +461,58 @@ export function BuiltInVideoPanel({
     [isAuthenticated, roomId, userId, userName, userRole],
   );
 
-  // Clean up on unmount
   useEffect(() => {
     return () => {
       void stopAllMediaAndPeers(true);
     };
   }, [stopAllMediaAndPeers]);
 
-  const handleJoinCall = async (voiceOnly: boolean) => {
+  // Learner Watch-Only entry (no camera or mic permissions needed!)
+  const handleWatchOnly = async () => {
     setErrorMsg('');
     if (!isAuthenticated) {
-      setErrorMsg('Please sign in through the KingsBridge Portal to start or join live video.');
+      setErrorMsg('Please sign in through the KingsBridge Portal to watch live classes.');
+      return;
+    }
+    setJoining(true);
+    try {
+      localStreamRef.current = null;
+      watchOnlyRef.current = true;
+      setWatchOnly(true);
+      setAudioOnly(true);
+      setMicMuted(true);
+      setCamOff(true);
+      setSpeakerMuted(false);
+      inCallRef.current = true;
+      setInCall(true);
+
+      await upsertVideoPeer(roomId, {
+        uid: userId,
+        name: userName,
+        role: userRole,
+        audioOnly: true,
+        micMuted: true,
+        camOff: true,
+      });
+
+      peerMetaRef.current.forEach((peer) => {
+        if (peer.uid !== userId && userId > peer.uid) {
+          void sendOfferTo(peer);
+        }
+      });
+    } catch {
+      setErrorMsg('Could not join live stream. Check your internet connection and tap Watch Live again.');
+      await stopAllMediaAndPeers(false);
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  // Teacher Go Live OR Learner Join with Mic/Camera
+  const handleStartBroadcast = async (voiceOnly: boolean) => {
+    setErrorMsg('');
+    if (!isAuthenticated) {
+      setErrorMsg('Please sign in through the KingsBridge Portal to go live.');
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -413,6 +533,8 @@ export function BuiltInVideoPanel({
             },
       });
       localStreamRef.current = stream;
+      watchOnlyRef.current = false;
+      setWatchOnly(false);
       setAudioOnly(voiceOnly);
       setCamOff(voiceOnly);
       setMicMuted(false);
@@ -428,7 +550,6 @@ export function BuiltInVideoPanel({
         camOff: voiceOnly,
       });
 
-      // Immediately initiate offers to existing peers where userId > peer.uid
       peerMetaRef.current.forEach((peer) => {
         if (peer.uid !== userId && userId > peer.uid) {
           void sendOfferTo(peer);
@@ -438,12 +559,12 @@ export function BuiltInVideoPanel({
       const name = (err as {name?: string})?.name || '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setErrorMsg(
-          'Camera/microphone permission was blocked. Allow Camera & Mic in your browser address bar, or tap Join Voice Only.',
+          'Camera/mic permission was blocked. Allow Camera & Mic in your browser address bar, or tap Voice Only.',
         );
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        setErrorMsg('No camera found on this device. Tap Join Voice Only to teach or listen with audio.');
+        setErrorMsg('No camera found on this device. Tap Voice Only to teach using your microphone.');
       } else {
-        setErrorMsg('Could not access camera/microphone. Try Join Voice Only or open in Chrome/Safari.');
+        setErrorMsg('Could not access camera/microphone. Try Voice Only or open in Chrome/Safari.');
       }
       await stopAllMediaAndPeers(false);
     } finally {
@@ -519,7 +640,7 @@ export function BuiltInVideoPanel({
     }
 
     if (!navigator.mediaDevices || !('getDisplayMedia' in navigator.mediaDevices)) {
-      setErrorMsg('Screen sharing is supported on desktop browsers (Chrome/Edge/Safari). On phone, use the shared Whiteboard.');
+      setErrorMsg('Screen sharing works on desktop browsers. On a phone, tap Flip Camera to show your notebook or board.');
       return;
     }
     try {
@@ -538,7 +659,7 @@ export function BuiltInVideoPanel({
       setSharingScreen(true);
       if (localVideoRef.current) localVideoRef.current.srcObject = screenStream;
     } catch {
-      // User canceled screen share picker
+      // User canceled picker
     }
   };
 
@@ -552,15 +673,20 @@ export function BuiltInVideoPanel({
     });
   };
 
+  const liveTeachers = waitingPeers.filter((p) => isHostRole(p.role));
+  const viewerCount = waitingPeers.filter((p) => !isHostRole(p.role)).length;
+  const featuredHostTile = remoteTiles.find((t) => t.isHost) || remoteTiles[0];
+  const secondaryTiles = featuredHostTile ? remoteTiles.filter((t) => t.uid !== featuredHostTile.uid) : [];
+
   const portalLink = `${window.location.origin}${window.location.pathname}`;
   const whatsappInviteUrl = buildWhatsAppUrl(
-    `Join our live KingsBridge ${subject} class (${courseTitle}):\nOpen ${portalLink}, sign in, and enter Live Classroom → room "${roomId}".`,
+    `LIVE NOW at KingsBridge Tuition Center — ${subject} (${courseTitle})!\nSign in at ${portalLink} and tap Watch Live in room "${roomId}".`,
   );
 
   const handleCopyInvite = async () => {
     try {
       await navigator.clipboard.writeText(
-        `KingsBridge Live ${subject} Class (${courseTitle})\nLink: ${portalLink}\nRoom: ${roomId}`,
+        `LIVE NOW — KingsBridge ${subject} (${courseTitle})\nOpen: ${portalLink}\nRoom: ${roomId}`,
       );
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 2400);
@@ -574,13 +700,21 @@ export function BuiltInVideoPanel({
       {/* Top Bar */}
       <div className="px-3 sm:px-4 py-2.5 bg-[#0D1713] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-white/85">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {inCall && !watchOnly && isStaff ? (
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold uppercase bg-[#B42318] text-white rounded whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+              Live
+            </span>
+          ) : liveTeachers.length > 0 ? (
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold uppercase bg-[#B42318] text-white rounded whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+              Teacher Live
+            </span>
+          ) : null}
           <span className="font-semibold text-white whitespace-nowrap">{subject}</span>
-          <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#0F4C3A] text-white rounded whitespace-nowrap">
-            Built-In Video · No Login
-          </span>
-          <span className="inline-flex items-center gap-1 text-[11px] text-white/70 whitespace-nowrap">
-            <Users className="w-3 h-3" />
-            {inCall ? `${remoteTiles.length + 1} live` : `${waitingPeers.length} waiting`}
+          <span className="inline-flex items-center gap-1 text-[11px] text-white/75 whitespace-nowrap">
+            <Eye className="w-3 h-3" />
+            {inCall ? `${remoteTiles.length} connected` : `${viewerCount} watching`}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -620,104 +754,194 @@ export function BuiltInVideoPanel({
       {!inCall ? (
         <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
           <div className="max-w-md w-full bg-white rounded-xl p-6 sm:p-8 text-center space-y-5 shadow-lg">
-            <div className="w-14 h-14 mx-auto rounded-full bg-[#E8F0ED] text-[#0F4C3A] flex items-center justify-center">
-              <Video className="w-7 h-7" />
+            <div
+              className={`w-14 h-14 mx-auto rounded-full flex items-center justify-center ${
+                isStaff || liveTeachers.length > 0 ? 'bg-[#FEF3F2] text-[#B42318]' : 'bg-[#E8F0ED] text-[#0F4C3A]'
+              }`}
+            >
+              {isStaff ? <Radio className="w-7 h-7" /> : <Video className="w-7 h-7" />}
             </div>
-            <div className="space-y-1.5">
-              <h2 className="font-serif text-2xl font-semibold text-[#13201B]">{subject} Live Class</h2>
-              <p className="text-sm text-[#52605A]">
-                One tap to start — <strong className="text-[#13201B]">no Jitsi login, no extra app, no waiting.</strong>
-              </p>
-              {waitingPeers.length > 0 && (
-                <p className="text-xs font-semibold text-[#0F4C3A] pt-1">
-                  {waitingPeers.length} {waitingPeers.length === 1 ? 'person is' : 'people are'} already live in this room!
+
+            {isStaff ? (
+              <>
+                <div className="space-y-1.5">
+                  <h2 className="font-serif text-2xl font-semibold text-[#13201B]">Go Live — {subject}</h2>
+                  <p className="text-sm text-[#52605A]">
+                    Broadcast straight from KingsBridge so paid learners can <strong className="text-[#13201B]">watch you teach live</strong> — no login, no waiting, no extra app.
+                  </p>
+                </div>
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={() => void handleStartBroadcast(false)}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-[#B42318] text-white rounded-lg hover:bg-[#912018] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Radio className="w-4 h-4" />
+                    {joining ? 'Starting Live Broadcast...' : 'Go Live Now (Camera & Mic)'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={() => void handleStartBroadcast(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold border border-[#0F4C3A]/30 text-[#0F4C3A] bg-[#F9F9F7] rounded-lg hover:bg-[#E8F0ED] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Mic className="w-4 h-4" />
+                    Go Live — Voice Only (Saves Data)
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#52605A] leading-relaxed">
+                  Tip: On a phone, tap <strong>Flip</strong> while live to point your back camera at your exercise book or chalkboard.
                 </p>
-              )}
+              </>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <h2 className="font-serif text-2xl font-semibold text-[#13201B]">Watch {subject} Live</h2>
+                  {liveTeachers.length > 0 ? (
+                    <p className="text-sm font-medium text-[#0F4C3A]">
+                      {liveTeachers[0].name} is teaching live right now! Tap below to watch and listen.
+                    </p>
+                  ) : (
+                    <p className="text-sm text-[#52605A]">
+                      Tap <strong>Watch Live Class</strong> to wait inside the room — your tutor&apos;s video will appear automatically when they go live.
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={() => void handleWatchOnly()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-[#0F4C3A] text-white rounded-lg hover:bg-[#0B3A2C] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4" />
+                    {joining ? 'Joining Live Class...' : 'Watch Live Class'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={() => void handleStartBroadcast(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold border border-[#E2E5DE] text-[#13201B] bg-[#F9F9F7] rounded-lg hover:bg-[#F1F2EE] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Mic className="w-4 h-4" />
+                    Join With Mic (Speak in Class)
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#52605A] leading-relaxed">
+                  <strong>Watch Live Class</strong> needs no camera or mic permission and saves mobile data. Ask questions anytime in the Chat panel!
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+      ) : watchOnly ? (
+        /* Learner Watch-Only View: Big featured teacher stage */
+        <div className="flex-1 flex flex-col justify-between p-3 sm:p-4 gap-3">
+          {featuredHostTile ? (
+            <RemoteVideoTile tile={featuredHostTile} speakerMuted={speakerMuted} isFeatured />
+          ) : (
+            <div className="flex-1 min-h-[300px] bg-[#0D1713] border border-white/10 rounded-lg flex flex-col items-center justify-center p-6 text-center space-y-3">
+              <div className="w-14 h-14 rounded-full bg-[#0F4C3A]/40 border border-white/15 flex items-center justify-center text-white/80">
+                <Radio className="w-6 h-6 animate-pulse" />
+              </div>
+              <p className="font-serif text-lg text-white">Waiting for your teacher to go live...</p>
+              <p className="text-xs text-white/65 max-w-sm">
+                Stay on this screen — as soon as your tutor taps <strong>Go Live Now</strong>, their video and voice will start automatically here.
+              </p>
             </div>
+          )}
 
-            <div className="space-y-2.5 pt-1">
-              <button
-                type="button"
-                disabled={joining}
-                onClick={() => void handleJoinCall(false)}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-[#0F4C3A] text-white rounded-lg hover:bg-[#0B3A2C] disabled:opacity-60 cursor-pointer"
-              >
-                <Video className="w-4 h-4" />
-                {joining ? 'Starting Camera & Mic...' : 'Start Video & Audio'}
-              </button>
-              <button
-                type="button"
-                disabled={joining}
-                onClick={() => void handleJoinCall(true)}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold border border-[#0F4C3A]/30 text-[#0F4C3A] bg-[#F9F9F7] rounded-lg hover:bg-[#E8F0ED] disabled:opacity-60 cursor-pointer"
-              >
-                <Mic className="w-4 h-4" />
-                Join Voice Only (Saves Data)
-              </button>
-            </div>
-
-            <p className="text-[11px] text-[#52605A] leading-relaxed">
-              Best for small groups (up to ~6 live cameras) on Chrome or Safari. For very large classes, you can switch to{' '}
-              <button type="button" onClick={onSwitchToJitsi} className="underline text-[#0F4C3A] font-medium cursor-pointer">
-                Jitsi Backup
-              </button>{' '}
-              or paste a Google Meet / Zoom link.
-            </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => setSpeakerMuted((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
+                speakerMuted ? 'bg-[#B42318] text-white' : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              {speakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {speakerMuted ? 'Unmute Sound' : 'Sound On'}
+            </button>
+            <button
+              type="button"
+              onClick={handleReconnect}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white/15 text-white hover:bg-white/25 rounded-lg cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Reconnect
+            </button>
+            <button
+              type="button"
+              onClick={() => void stopAllMediaAndPeers(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#B42318] text-white hover:bg-[#912018] rounded-lg cursor-pointer"
+            >
+              <PhoneOff className="w-4 h-4" />
+              Leave Class
+            </button>
           </div>
         </div>
       ) : (
+        /* Teacher Broadcasting View (or learner speaking with mic) */
         <div className="flex-1 flex flex-col justify-between p-3 sm:p-4 gap-3">
-          {/* Video Grid */}
-          <div
-            className={`grid gap-3 flex-1 content-center ${
-              remoteTiles.length === 0
-                ? 'grid-cols-1 max-w-2xl mx-auto w-full'
-                : remoteTiles.length === 1
-                  ? 'grid-cols-1 md:grid-cols-2'
-                  : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3'
-            }`}
-          >
-            {/* Local preview tile */}
-            <div className="relative bg-[#0D1713] border border-[#0F4C3A]/60 rounded-lg overflow-hidden aspect-video flex items-center justify-center">
+          <div className="flex-1 flex flex-col gap-3">
+            {/* Big Local Broadcast Stage */}
+            <div className="relative bg-[#0D1713] border border-[#B42318]/60 rounded-lg overflow-hidden min-h-[280px] sm:min-h-[380px] flex-1 flex items-center justify-center">
               {!audioOnly && !camOff ? (
                 <video
                   ref={localVideoRef}
                   autoPlay
                   muted
                   playsInline
-                  className={`w-full h-full object-cover ${facingMode === 'user' && !sharingScreen ? 'scale-x-[-1]' : ''}`}
+                  className={`w-full h-full object-contain bg-black ${facingMode === 'user' && !sharingScreen ? 'scale-x-[-1]' : ''}`}
                 />
               ) : (
-                <div className="flex flex-col items-center gap-2 text-white/80 p-4 text-center">
-                  <div className="w-14 h-14 rounded-full bg-[#0F4C3A] border border-white/20 flex items-center justify-center font-serif text-xl font-semibold text-white">
-                    {userName.trim().slice(0, 1).toUpperCase() || 'Y'}
+                <div className="flex flex-col items-center gap-2 text-white/80 p-6 text-center">
+                  <div className="w-16 h-16 rounded-full bg-[#0F4C3A] border border-white/20 flex items-center justify-center font-serif text-2xl font-semibold text-white">
+                    {userName.trim().slice(0, 1).toUpperCase() || 'T'}
                   </div>
-                  <p className="text-xs font-medium text-white/90">You ({audioOnly ? 'Voice Only' : 'Camera Off'})</p>
+                  <p className="text-sm font-medium text-white/90">
+                    {audioOnly ? 'Live Voice Broadcast Active' : 'Camera Paused'}
+                  </p>
                 </div>
               )}
-              <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2">
-                <span className="px-2 py-0.5 text-[11px] font-medium bg-black/60 text-white rounded truncate">
-                  You · {userName}
+              <div className="absolute top-2.5 left-2.5 flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide bg-[#B42318] text-white rounded">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                  {isStaff ? 'You are Live' : 'On Mic'}
                 </span>
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60 text-white/90">
+                <span className="px-2 py-1 text-[11px] font-medium bg-black/65 text-white rounded">
+                  {remoteTiles.length} {remoteTiles.length === 1 ? 'learner' : 'learners'} connected
+                </span>
+              </div>
+              <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2">
+                <span className="px-2 py-0.5 text-[11px] font-medium bg-black/65 text-white rounded truncate">
+                  {userName} · {sharingScreen ? 'Sharing Screen' : facingMode === 'environment' ? 'Back Camera (Board/Book)' : 'Front Camera'}
+                </span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/65 text-white/90">
                   {micMuted ? <MicOff className="w-3 h-3 text-[#FDA29B]" /> : <Mic className="w-3 h-3 text-[#6CE9A6]" />}
                 </span>
               </div>
             </div>
 
-            {remoteTiles.map((tile) => (
-              <RemoteVideoTile key={tile.uid} tile={tile} />
-            ))}
+            {/* Any learners who joined with mic/camera */}
+            {secondaryTiles.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                {secondaryTiles.map((tile) => (
+                  <RemoteVideoTile key={tile.uid} tile={tile} speakerMuted={speakerMuted} />
+                ))}
+              </div>
+            )}
+
+            {remoteTiles.length === 0 && (
+              <p className="text-center text-xs text-white/75">
+                You are live! Tap <strong>WhatsApp</strong> above to alert learners to open KingsBridge and tap{' '}
+                <strong>Watch Live</strong> in room <span className="font-mono text-white">{roomId}</span>.
+              </p>
+            )}
           </div>
 
-          {remoteTiles.length === 0 && (
-            <p className="text-center text-xs text-white/75">
-              You are live! Share the room invite via <strong>WhatsApp</strong> or wait for learners to tap{' '}
-              <strong>Start Video &amp; Audio</strong> in room <span className="font-mono text-white">{roomId}</span>.
-            </p>
-          )}
-
-          {/* Bottom Controls */}
+          {/* Broadcast Controls */}
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2 border-t border-white/10">
             <button
               type="button"
@@ -727,7 +951,7 @@ export function BuiltInVideoPanel({
               }`}
             >
               {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              {micMuted ? 'Unmute' : 'Mute'}
+              {micMuted ? 'Unmute Mic' : 'Mute Mic'}
             </button>
 
             {!audioOnly && (
@@ -740,16 +964,16 @@ export function BuiltInVideoPanel({
                   }`}
                 >
                   {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
-                  {camOff ? 'Turn Cam On' : 'Stop Cam'}
+                  {camOff ? 'Turn Cam On' : 'Pause Cam'}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleFlipCamera()}
-                  title="Switch Front/Back Camera"
+                  title="Switch Front/Back Camera (show notebook or board)"
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white/15 text-white hover:bg-white/25 rounded-lg cursor-pointer"
                 >
                   <SwitchCamera className="w-4 h-4" />
-                  <span className="hidden sm:inline">Flip</span>
+                  Flip
                 </button>
               </>
             )}
@@ -768,7 +992,6 @@ export function BuiltInVideoPanel({
             <button
               type="button"
               onClick={handleReconnect}
-              title="Refresh video connections"
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white/15 text-white hover:bg-white/25 rounded-lg cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
@@ -781,7 +1004,7 @@ export function BuiltInVideoPanel({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#B42318] text-white hover:bg-[#912018] rounded-lg cursor-pointer"
             >
               <PhoneOff className="w-4 h-4" />
-              Leave Call
+              {isStaff ? 'End Live Class' : 'Leave Call'}
             </button>
           </div>
         </div>

@@ -57,6 +57,7 @@ interface LiveClassroomViewProps {
   onSignOut?: () => void;
   onLogAttendance?: () => Promise<void>;
   isAuthenticated: boolean;
+  isStaff?: boolean;
   initialStageMode?: 'whiteboard' | 'video';
 }
 
@@ -101,6 +102,7 @@ export function LiveClassroomView({
   onSignOut,
   onLogAttendance,
   isAuthenticated,
+  isStaff = false,
   initialStageMode = 'whiteboard',
 }: LiveClassroomViewProps) {
   const [stageMode, setStageMode] = useState<'whiteboard' | 'video'>(initialStageMode);
@@ -797,6 +799,7 @@ export function LiveClassroomView({
                     userId={userId}
                     userName={userName}
                     userRole={userRole}
+                    isStaff={isStaff}
                     isAuthenticated={isAuthenticated}
                     onSwitchToJitsi={() => setVideoEngine('jitsi')}
                   />

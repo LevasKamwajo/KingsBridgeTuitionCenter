@@ -1993,10 +1993,10 @@ export function PortalView({
                       <button
                         type="submit"
                         disabled={actionBusy}
-                        className="inline-flex items-center justify-center gap-1.5 px-5 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] disabled:opacity-60 whitespace-nowrap cursor-pointer shrink-0"
+                        className="inline-flex items-center justify-center gap-1.5 px-5 py-2 text-xs font-semibold bg-[#B42318] text-white rounded-md hover:bg-[#912018] disabled:opacity-60 whitespace-nowrap cursor-pointer shrink-0"
                       >
                         <Video className="w-3.5 h-3.5" />
-                        {actionBusy ? 'Starting...' : 'Start Live Video'}
+                        {actionBusy ? 'Starting...' : 'Go Live Now'}
                       </button>
                     </div>
                   </form>
@@ -2016,9 +2016,17 @@ export function PortalView({
                     >
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-xs text-[#52605A]">
-                            {sess.subject} · {sess.mode} · {sess.meetingProvider} · {sess.status}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {sess.status === 'Live' && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold uppercase bg-[#B42318] text-white rounded">
+                                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                Live
+                              </span>
+                            )}
+                            <p className="text-xs text-[#52605A]">
+                              {sess.subject} · {sess.mode} · {sess.meetingProvider === 'Jitsi Built-In' ? 'Built-In Live' : sess.meetingProvider} · {sess.status}
+                            </p>
+                          </div>
                           {!isAdmin && isStaff && myAssignedSubjects.length > 0 && assignedToTutor && (
                             <span className="px-2 py-0.5 text-[11px] font-semibold bg-[#E8F0ED] text-[#0F4C3A] rounded">
                               Assigned Subject
@@ -2049,10 +2057,14 @@ export function PortalView({
                             <button
                               type="button"
                               onClick={() => onOpenClassroom(sess, 'video')}
-                              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold border border-[#0F4C3A] text-[#0F4C3A] rounded-md hover:bg-[#E8F0ED] cursor-pointer"
+                              className={`inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-md cursor-pointer ${
+                                sess.status === 'Live' && !isStaff
+                                  ? 'bg-[#B42318] text-white hover:bg-[#912018]'
+                                  : 'border border-[#0F4C3A] text-[#0F4C3A] hover:bg-[#E8F0ED]'
+                              }`}
                             >
                               <Video className="w-3.5 h-3.5" />
-                              Live Video
+                              {isStaff ? 'Go Live' : sess.status === 'Live' ? 'Watch Live' : 'Live Class'}
                             </button>
                             <button
                               type="button"
