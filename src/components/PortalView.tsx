@@ -56,10 +56,12 @@ import {
   createStudent,
   createTutorInvite,
   deleteAdminInvite,
+  deleteClassSession,
   deletePublicTutor,
   deleteResource,
   deleteStudentRecord,
   deleteTutorInvite,
+  endAllLiveSessions,
   logAttendance,
   saveQuizAttempt,
   seedSampleCenterData,
@@ -931,6 +933,22 @@ export function PortalView({
     if (livePublishSession) {
       setActionBusy(true);
       try {
+        // Automatically close any older Live session by this tutor for the same subject so duplicates don't pile up
+        const myTutorName = (profile.displayName || CENTER_CONTACT.founderFullName).trim().toLowerCase();
+        const duplicateLiveIds = sessions
+          .filter(
+            (s) =>
+              s.status === 'Live' &&
+              !s.id.startsWith('instant-') &&
+              s.id !== 'preview-session' &&
+              s.subject.toLowerCase() === chosenSubject.toLowerCase() &&
+              s.tutorName.trim().toLowerCase() === myTutorName,
+          )
+          .map((s) => s.id);
+        if (duplicateLiveIds.length > 0) {
+          await endAllLiveSessions(duplicateLiveIds).catch(() => 0);
+        }
+
         const created = await createClassSession({
           courseId: courses.find((c) => c.subject.toLowerCase() === chosenSubject.toLowerCase())?.id || 'live-instant',
           courseTitle: title,
@@ -2121,15 +2139,67 @@ export function PortalView({
                 )}
               </div>
 
+              {isStaff && (() => {
+                const activeLiveIds = sessions
+                  .filter((s) => s.status === 'Live' && !s.id.startsWith('instant-') && s.id !== 'preview-session')
+                  .map((s) => s.id);
+                if (activeLiveIds.length === 0) return null;
+                return (
+                  <div className="bg-[#FEF3F2] border border-[#B42318]/30 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#912018]">
+                      <span className="w-2 h-2 rounded-full bg-[#B42318] animate-pulse shrink-0" />
+                      <span>
+                        {activeLiveIds.length === 1
+                          ? '1 class is currently showing Live.'
+                          : `${activeLiveIds.length} classes are currently showing Live.`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={async () => {
+                        setActionBusy(true);
+                        try {
+                          const count = await endAllLiveSessions(activeLiveIds);
+                          notify(`Ended ${count} live ${count === 1 ? 'class' : 'classes'}.`);
+                          await onRefresh();
+                        } catch (err) {
+                          const msg = err instanceof Error ? err.message : 'Check your connection and try again.';
+                          notify(`Could not end live classes: ${msg}`);
+                        } finally {
+                          setActionBusy(false);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 text-xs font-semibold bg-[#B42318] text-white rounded-md hover:bg-[#912018] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                    >
+                      End All Live ({activeLiveIds.length})
+                    </button>
+                  </div>
+                );
+              })()}
+
               <div className="grid md:grid-cols-2 gap-4">
-                {(sessions.length > 0 ? sessions : [PREVIEW_SESSION]).map((sess) => {
+                {[...(sessions.length > 0 ? sessions : [PREVIEW_SESSION])]
+                  .sort((a, b) => {
+                    const rank = (status: string) =>
+                      status === 'Live' ? 0 : status === 'Scheduled' ? 1 : status === 'Completed' ? 2 : 3;
+                    return rank(a.status) - rank(b.status);
+                  })
+                  .map((sess) => {
                   const allowed = canLearnerAttendSession(sess, students, isStaff);
                   const assignedToTutor = isTutorAssignedToSession(sess, myAssignedSubjects, isAdmin);
+                  const displayDateLabel =
+                    sess.status !== 'Live' && sess.dateLabel === 'Live Now' ? 'Ended' : sess.dateLabel;
+                  const isRealSession = !sess.id.startsWith('instant-') && sess.id !== 'preview-session';
                   return (
                     <div
                       key={sess.id}
                       className={`bg-white border rounded-lg p-5 space-y-4 ${
-                        !isStaff && !allowed ? 'border-[#E2E5DE] bg-[#F9F9F7]/70' : 'border-[#E2E5DE]'
+                        sess.status === 'Live'
+                          ? 'border-[#B42318]/40'
+                          : !isStaff && !allowed
+                            ? 'border-[#E2E5DE] bg-[#F9F9F7]/70'
+                            : 'border-[#E2E5DE]'
                       }`}
                     >
                       <div className="space-y-1">
@@ -2165,7 +2235,7 @@ export function PortalView({
                         </div>
                         <h3 className="font-serif text-lg font-semibold text-[#13201B]">{sess.courseTitle}</h3>
                         <p className="text-xs text-[#52605A]">
-                          {sess.tutorName} · {sess.dateLabel} ({sess.startTime}–{sess.endTime} CAT)
+                          {sess.tutorName} · {displayDateLabel} ({sess.startTime}–{sess.endTime} CAT)
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2E5DE]">
@@ -2190,7 +2260,7 @@ export function PortalView({
                                   ? 'Go Live'
                                   : 'Live Class'}
                             </button>
-                            {isStaff && sess.status === 'Live' && !sess.id.startsWith('instant-') && sess.id !== 'preview-session' && (
+                            {isStaff && sess.status === 'Live' && isRealSession && (
                               <button
                                 type="button"
                                 disabled={actionBusy}
@@ -2200,8 +2270,9 @@ export function PortalView({
                                     await updateSessionStatus(sess.id, 'Completed');
                                     notify(`${sess.courseTitle} marked as ended.`);
                                     await onRefresh();
-                                  } catch {
-                                    notify('Could not end live status. Check your connection and try again.');
+                                  } catch (err) {
+                                    const msg = err instanceof Error ? err.message : 'Check your connection and try again.';
+                                    notify(`Could not end live status: ${msg}`);
                                   } finally {
                                     setActionBusy(false);
                                   }
@@ -2218,6 +2289,29 @@ export function PortalView({
                             >
                               Whiteboard
                             </button>
+                            {isAdmin && isRealSession && (
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                title="Delete class card"
+                                onClick={async () => {
+                                  setActionBusy(true);
+                                  try {
+                                    await deleteClassSession(sess.id);
+                                    notify(`Removed "${sess.courseTitle}".`);
+                                    await onRefresh();
+                                  } catch (err) {
+                                    const msg = err instanceof Error ? err.message : 'Try again.';
+                                    notify(`Could not delete class: ${msg}`);
+                                  } finally {
+                                    setActionBusy(false);
+                                  }
+                                }}
+                                className="p-2 text-[#B42318] border border-[#B42318]/25 bg-[#FEF3F2] hover:bg-[#FEE4E2] rounded-md disabled:opacity-60 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         ) : (
                           <button
@@ -2915,6 +3009,29 @@ export function PortalView({
                                 className="px-3 py-1.5 text-xs font-semibold border border-[#9C7125]/40 text-[#9C7125] bg-[#FDF8EE] rounded cursor-pointer"
                               >
                                 Pay K100
+                              </button>
+                            )}
+                            {isAdmin && !sess.id.startsWith('instant-') && sess.id !== 'preview-session' && (
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                title="Delete session"
+                                onClick={async () => {
+                                  setActionBusy(true);
+                                  try {
+                                    await deleteClassSession(sess.id);
+                                    notify(`Removed "${sess.courseTitle}".`);
+                                    await onRefresh();
+                                  } catch (err) {
+                                    const msg = err instanceof Error ? err.message : 'Try again.';
+                                    notify(`Could not delete session: ${msg}`);
+                                  } finally {
+                                    setActionBusy(false);
+                                  }
+                                }}
+                                className="p-1.5 text-[#B42318] border border-[#B42318]/25 bg-[#FEF3F2] hover:bg-[#FEE4E2] rounded disabled:opacity-60 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
                           </div>

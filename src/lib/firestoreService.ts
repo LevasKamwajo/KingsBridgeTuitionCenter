@@ -656,6 +656,32 @@ export async function updateSessionStatus(sessionId: string, status: SessionStat
   }
 }
 
+export async function endAllLiveSessions(sessionIds: string[]): Promise<number> {
+  const validIds = sessionIds.filter((id) => id && !id.startsWith('instant-') && id !== 'preview-session');
+  if (validIds.length === 0) return 0;
+  try {
+    const batch = writeBatch(db);
+    validIds.forEach((id) => {
+      batch.update(doc(db, 'sessions', id), {
+        status: 'Completed',
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+    return validIds.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'sessions');
+  }
+}
+
+export async function deleteClassSession(sessionId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'sessions', sessionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `sessions/${sessionId}`);
+  }
+}
+
 export async function logAttendance(input: {
   sessionId: string;
   courseTitle: string;

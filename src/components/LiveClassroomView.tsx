@@ -563,7 +563,8 @@ export function LiveClassroomView({
               {session.courseTitle}
             </h1>
             <p className="text-[11px] text-[#52605A] truncate">
-              {session.subject} · {session.tutorName} · {session.dateLabel} ·{' '}
+              {session.subject} · {session.tutorName} ·{' '}
+              {session.status !== 'Live' && session.dateLabel === 'Live Now' ? 'Ended' : session.dateLabel} ·{' '}
               {!isAuthenticated
                 ? 'Local Preview'
                 : syncError
