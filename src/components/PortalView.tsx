@@ -3722,28 +3722,28 @@ export function PortalView({
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-semibold text-[#13201B]">{CENTER_CONTACT.founderFullName}</p>
                         <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#0F4C3A] text-white rounded">
-                          Director
+                          Director / Super Admin
                         </span>
                       </div>
                       <p className="text-xs text-[#52605A]">
-                        {DIRECTOR_EMAIL} · {CENTER_CONTACT.phoneDisplay} · Full Director access to every tutor&apos;s work, staff, learners, billing &amp; website
+                        {DIRECTOR_EMAIL} · {CENTER_CONTACT.phoneDisplay} · Full Super Admin access to every tutor&apos;s work, staff, learners, billing &amp; website
                       </p>
                     </div>
-                    <span className="text-xs font-semibold text-[#0F4C3A]">Director</span>
+                    <span className="text-xs font-semibold text-[#0F4C3A]">Super Admin</span>
                   </div>
                   <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-semibold text-[#13201B]">Primary Owner Account</p>
+                        <p className="text-sm font-semibold text-[#13201B]">Levas Kamwajo</p>
                         <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#0F4C3A] text-white rounded">
-                          Director / Owner
+                          Super Admin / Developer
                         </span>
                       </div>
                       <p className="text-xs text-[#52605A]">
-                        {ADMIN_EMAIL} · Full access to every tutor&apos;s work, staff, learners, billing &amp; website
+                        {ADMIN_EMAIL} · Full Super Admin access to every tutor&apos;s work, staff, learners, billing &amp; website
                       </p>
                     </div>
-                    <span className="text-xs font-semibold text-[#0F4C3A]">Primary Owner</span>
+                    <span className="text-xs font-semibold text-[#0F4C3A]">Super Admin</span>
                   </div>
                   {adminInvites.map((a) => {
                     const isEditingAdmin = editingAdminRoleId === a.id;

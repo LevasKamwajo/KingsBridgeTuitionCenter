@@ -12,7 +12,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import {auth, db, handleFirestoreError, OperationType, isDirectorOwnerEmail} from './firebase';
+import {auth, db, handleFirestoreError, OperationType, ADMIN_EMAIL, isDirectorOwnerEmail} from './firebase';
 import {
   ADMIN_POSITION_PRESETS,
   PUBLIC_COURSES_FALLBACK,
@@ -106,7 +106,11 @@ export async function ensureUserProfile(user: {
   try {
     let hasAdminRole = false;
     let hasTutorRole = false;
-    let invitePosition = isOwnerAdmin ? 'Director' : '';
+    let invitePosition = isOwnerAdmin
+      ? email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
+        ? 'Super Admin / Developer'
+        : 'Director / Super Admin'
+      : '';
     if (email) {
       const inviteId = emailInviteKey(email);
       if (!isOwnerAdmin) {
@@ -189,7 +193,7 @@ export async function ensureUserProfile(user: {
         await updateDoc(ref, updatePayload);
         role = 'tutor';
       }
-      if (hasAdminRole) {
+      if (isOwnerAdmin || hasAdminRole) {
         await ensureAdminRegistry();
       }
       return {
@@ -215,7 +219,7 @@ export async function ensureUserProfile(user: {
       newProfilePayload.position = invitePosition;
     }
     await setDoc(ref, newProfilePayload);
-    if (hasAdminRole) {
+    if (isOwnerAdmin || hasAdminRole) {
       await ensureAdminRegistry();
     }
     return {
