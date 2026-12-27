@@ -848,8 +848,8 @@ export function PortalView({
         });
         setLiveTopic('');
         setLiveMeetingUrl('');
-        await onRefresh();
         onOpenClassroom(created, 'video');
+        void onRefresh();
       } catch {
         notify('Could not publish live session. Opening instant room locally.');
         onOpenClassroom(

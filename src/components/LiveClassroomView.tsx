@@ -63,22 +63,22 @@ const COLORS = ['#13201B', '#0F4C3A', '#1D4ED8', '#B42318', '#9C7125', '#FFFFFF'
 
 const VIDEO_SERVERS = [
   {
-    id: 'ffmuc',
+    id: 'guifi',
     label: 'Server 1 · No Login',
-    domain: 'meet.ffmuc.net',
-    note: 'Recommended — no moderator login or 5-min limit.',
+    domain: 'meet.guifi.net',
+    note: 'Open community server — works inside this classroom with no login needed.',
+  },
+  {
+    id: 'element',
+    label: 'Server 2 · Element Backup',
+    domain: 'jitsi.riot.im',
+    note: 'Backup server — works embedded with no moderator login required.',
   },
   {
     id: 'jitsi',
-    label: 'Server 2 · Jitsi Official',
+    label: 'Server 3 · Jitsi Official',
     domain: 'meet.jit.si',
-    note: 'Backup server — may ask the tutor to sign in first.',
-  },
-  {
-    id: 'fsf',
-    label: 'Server 3 · FSF Backup',
-    domain: 'jitsi.member.fsf.org',
-    note: 'Free community backup if other servers are slow.',
+    note: 'Official Jitsi backup — may ask the tutor to sign in first.',
   },
 ] as const;
 
@@ -104,7 +104,7 @@ export function LiveClassroomView({
 }: LiveClassroomViewProps) {
   const [stageMode, setStageMode] = useState<'whiteboard' | 'video'>(initialStageMode);
   const [sideTab, setSideTab] = useState<'chat' | 'people' | 'resources'>('chat');
-  const [videoServer, setVideoServer] = useState<VideoServerId>('ffmuc');
+  const [videoServer, setVideoServer] = useState<VideoServerId>('guifi');
   const [videoFrameKey, setVideoFrameKey] = useState(0);
   const [linkCopied, setLinkCopied] = useState(false);
   const [showVideoHelp, setShowVideoHelp] = useState(false);
@@ -870,15 +870,17 @@ export function LiveClassroomView({
                       <p className="font-semibold">Quick fixes if live video is not loading:</p>
                       <ul className="list-disc pl-5 space-y-1 text-[#52605A]">
                         <li>
-                          <strong className="text-[#13201B]">Asked to sign in or 5-minute limit?</strong> Keep{' '}
-                          <strong>Server 1 · No Login</strong> selected (not Jitsi Official).
+                          <strong className="text-[#13201B]">Not loading or slow?</strong> Try switching from{' '}
+                          <strong>Server 1 · No Login</strong> to <strong>Server 2 · Element Backup</strong> or tap{' '}
+                          <strong>Reload</strong>.
                         </li>
                         <li>
                           <strong className="text-[#13201B]">Black screen or mic/camera blocked on phone?</strong> Tap{' '}
                           <strong>Open Full Screen</strong> to launch in Chrome or Safari directly, then allow Camera &amp; Microphone.
                         </li>
                         <li>
-                          <strong className="text-[#13201B]">Weak network?</strong> Switch to <strong>Server 3 · FSF Backup</strong>, turn off camera and use audio + shared <strong>Whiteboard</strong>.
+                          <strong className="text-[#13201B]">Asked to sign in?</strong> Only{' '}
+                          <strong>Server 3 · Jitsi Official</strong> asks the tutor to sign in — use Server 1 or Server 2 for no-login classes.
                         </li>
                         <li>
                           Direct link:{' '}
