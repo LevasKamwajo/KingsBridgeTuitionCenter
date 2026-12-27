@@ -25,7 +25,7 @@ import {
   Check,
 } from 'lucide-react';
 import {buildWhatsAppUrl} from '../lib/catalog';
-import {BuiltInVideoPanel} from './BuiltInVideoPanel';
+import {BuiltInVideoPanel, type VideoCallState} from './BuiltInVideoPanel';
 import type {ClassSession, ResourceItem} from '../types';
 import {
   clearClassroomStrokes,
@@ -112,6 +112,13 @@ export function LiveClassroomView({
   const [videoFrameKey, setVideoFrameKey] = useState(0);
   const [linkCopied, setLinkCopied] = useState(false);
   const [showVideoHelp, setShowVideoHelp] = useState(false);
+  const [videoCallState, setVideoCallState] = useState<VideoCallState>({
+    inCall: false,
+    watchOnly: false,
+    micMuted: false,
+    speakerMuted: false,
+    hasLiveBroadcaster: false,
+  });
 
   const [tool, setTool] = useState<DrawTool>('pen');
   const [color, setColor] = useState('#0F4C3A');
@@ -581,6 +588,9 @@ export function LiveClassroomView({
             >
               <Video className="w-3.5 h-3.5" />
               Live Video
+              {(videoCallState.inCall || videoCallState.hasLiveBroadcaster) && (
+                <span className="w-2 h-2 rounded-full bg-[#B42318] animate-pulse" aria-label="Live" />
+              )}
             </button>
           </div>
 
@@ -624,10 +634,61 @@ export function LiveClassroomView({
 
       {/* Main Split Stage + Side Deck */}
       <div className="flex-1 grid lg:grid-cols-12 min-h-[calc(100vh-3.5rem)]">
-        {/* Stage (Whiteboard or Video) */}
+        {/* Stage (Whiteboard + persistent Video kept mounted so voice NEVER cuts out) */}
         <section className="lg:col-span-8 xl:col-span-9 flex flex-col border-b lg:border-b-0 lg:border-r border-[#E2E5DE]">
-          {stageMode === 'whiteboard' ? (
-            <>
+          <div className={stageMode === 'whiteboard' ? 'flex-1 flex flex-col' : 'hidden'}>
+              {/* Live Voice Status Strip above Whiteboard */}
+              {session.meetingProvider === 'Jitsi Built-In' && videoEngine === 'builtin' && (
+                videoCallState.inCall ? (
+                  <div className="bg-[#0F4C3A] text-white px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <span className="w-2 h-2 rounded-full bg-[#6CE9A6] animate-pulse" />
+                      {videoCallState.watchOnly
+                        ? videoCallState.speakerMuted
+                          ? 'Connected to live class — sound is muted.'
+                          : 'Listening live while viewing the whiteboard.'
+                        : videoCallState.micMuted
+                          ? 'Live class connected — your mic is currently muted.'
+                          : 'Your voice is LIVE while writing on the whiteboard!'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStageMode('video')}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-white text-[#0F4C3A] rounded hover:bg-[#E8F0ED] cursor-pointer whitespace-nowrap"
+                    >
+                      Audio / Video Controls
+                    </button>
+                  </div>
+                ) : videoCallState.hasLiveBroadcaster ? (
+                  <div className="bg-[#FEF3F2] border-b border-[#B42318]/25 text-[#912018] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <span className="w-2 h-2 rounded-full bg-[#B42318] animate-pulse" />
+                      Teacher is live right now — turn on audio to hear their voice while viewing this board.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStageMode('video')}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-[#B42318] text-white rounded hover:bg-[#912018] cursor-pointer whitespace-nowrap"
+                    >
+                      Turn On Live Audio
+                    </button>
+                  </div>
+                ) : isStaff ? (
+                  <div className="bg-[#F9F9F7] border-b border-[#E2E5DE] text-[#52605A] px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span>
+                      Want learners to hear your voice while writing? Start <strong className="text-[#13201B]">Go Live</strong> (or Voice Only), then come right back here.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStageMode('video')}
+                      className="px-2.5 py-1 text-[11px] font-semibold border border-[#0F4C3A] text-[#0F4C3A] rounded hover:bg-[#E8F0ED] cursor-pointer whitespace-nowrap"
+                    >
+                      Start Live Voice
+                    </button>
+                  </div>
+                ) : null
+              )}
+
               {/* Whiteboard Toolbar */}
               <div className="bg-white border-b border-[#E2E5DE] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-1 overflow-x-auto">
@@ -787,9 +848,8 @@ export function LiveClassroomView({
                   </form>
                 )}
               </div>
-            </>
-          ) : (
-            <div className="flex-1 bg-[#13201B] flex flex-col">
+          </div>
+          <div className={stageMode === 'video' ? 'flex-1 bg-[#13201B] flex flex-col' : 'hidden'}>
               {session.meetingProvider === 'Jitsi Built-In' ? (
                 videoEngine === 'builtin' ? (
                   <BuiltInVideoPanel
@@ -802,6 +862,7 @@ export function LiveClassroomView({
                     isStaff={isStaff}
                     isAuthenticated={isAuthenticated}
                     onSwitchToJitsi={() => setVideoEngine('jitsi')}
+                    onCallStateChange={setVideoCallState}
                   />
                 ) : (
                 <div className="flex-1 flex flex-col">
@@ -956,8 +1017,7 @@ export function LiveClassroomView({
                   </div>
                 </div>
               )}
-            </div>
-          )}
+          </div>
         </section>
 
         {/* Right Side Deck: Chat / People / Resources */}

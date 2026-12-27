@@ -31,6 +31,14 @@ import {
   type WebRtcSignalDoc,
 } from '../lib/webrtcService';
 
+export interface VideoCallState {
+  inCall: boolean;
+  watchOnly: boolean;
+  micMuted: boolean;
+  speakerMuted: boolean;
+  hasLiveBroadcaster: boolean;
+}
+
 interface BuiltInVideoPanelProps {
   roomId: string;
   subject: string;
@@ -41,6 +49,7 @@ interface BuiltInVideoPanelProps {
   isStaff?: boolean;
   isAuthenticated: boolean;
   onSwitchToJitsi: () => void;
+  onCallStateChange?: (state: VideoCallState) => void;
 }
 
 interface RemoteTile {
@@ -180,6 +189,7 @@ export function BuiltInVideoPanel({
   isStaff = false,
   isAuthenticated,
   onSwitchToJitsi,
+  onCallStateChange,
 }: BuiltInVideoPanelProps) {
   const [inCall, setInCall] = useState(false);
   const [watchOnly, setWatchOnly] = useState(false);
@@ -685,6 +695,18 @@ export function BuiltInVideoPanel({
 
   const liveBroadcasters = waitingPeers.filter((p) => isBroadcastingPeer(p));
   const viewerCount = waitingPeers.filter((p) => !isBroadcastingPeer(p)).length;
+  const hasLiveBroadcaster = liveBroadcasters.length > 0;
+
+  useEffect(() => {
+    onCallStateChange?.({
+      inCall,
+      watchOnly,
+      micMuted,
+      speakerMuted,
+      hasLiveBroadcaster,
+    });
+  }, [hasLiveBroadcaster, inCall, micMuted, onCallStateChange, speakerMuted, watchOnly]);
+
   const activeRemoteTiles = remoteTiles.filter((t) => t.isBroadcasting);
   const featuredHostTile =
     remoteTiles.find((t) => t.isBroadcasting && t.isHost) ||
