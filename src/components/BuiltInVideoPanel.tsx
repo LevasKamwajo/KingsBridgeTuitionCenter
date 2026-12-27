@@ -796,7 +796,7 @@ export function BuiltInVideoPanel({
                     className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-[#B42318] text-white rounded-lg hover:bg-[#912018] disabled:opacity-60 cursor-pointer"
                   >
                     <Eye className="w-4 h-4" />
-                    {joining ? 'Joining Live Class...' : 'Watch Live Class'}
+                    {joining ? 'Joining Live Class...' : 'Watch & Listen Live'}
                   </button>
                   {isStaff ? (
                     <button
@@ -820,7 +820,7 @@ export function BuiltInVideoPanel({
                   </button>
                 </div>
                 <p className="text-[11px] text-[#52605A] leading-relaxed">
-                  <strong>Watch Live Class</strong> needs no camera or mic permission and saves mobile data. Ask questions anytime in the Chat panel!
+                  <strong>Watch &amp; Listen Live</strong> needs no camera or mic permission and saves mobile data. Ask questions anytime in the Chat panel!
                 </p>
               </>
             ) : isStaff ? (
@@ -850,9 +850,18 @@ export function BuiltInVideoPanel({
                     <Mic className="w-4 h-4" />
                     Go Live — Voice Only (Saves Data)
                   </button>
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={() => void handleWatchOnly()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold border border-[#E2E5DE] text-[#13201B] bg-[#F9F9F7] rounded-lg hover:bg-[#F1F2EE] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4" />
+                    Join to Watch &amp; Listen (No Camera/Mic)
+                  </button>
                 </div>
                 <p className="text-[11px] text-[#52605A] leading-relaxed">
-                  Tip: On a phone, tap <strong>Flip</strong> while live to point your back camera at your exercise book or chalkboard.
+                  Tip: Tap <strong>Join to Watch &amp; Listen</strong> if you only want to observe another teacher without turning on your camera or mic.
                 </p>
               </>
             ) : (
