@@ -99,19 +99,41 @@ function RemoteVideoTile({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
 
   const hasVideoTrack = Boolean(tile.stream && tile.stream.getVideoTracks().length > 0 && !tile.camOff && !tile.audioOnly);
 
   useEffect(() => {
     if (videoRef.current && tile.stream && hasVideoTrack) {
       videoRef.current.srcObject = tile.stream;
+      void videoRef.current.play().catch(() => {});
     }
     if (audioRef.current && tile.stream) {
       audioRef.current.srcObject = tile.stream;
       audioRef.current.muted = speakerMuted;
-      void audioRef.current.play().catch(() => {});
+      if (speakerMuted) {
+        setAudioBlocked(false);
+      } else {
+        void audioRef.current
+          .play()
+          .then(() => setAudioBlocked(false))
+          .catch(() => setAudioBlocked(true));
+      }
     }
   }, [tile.stream, hasVideoTrack, speakerMuted]);
+
+  const handleEnableAudio = () => {
+    if (audioRef.current) {
+      audioRef.current.muted = false;
+      void audioRef.current
+        .play()
+        .then(() => setAudioBlocked(false))
+        .catch(() => {});
+    }
+    if (videoRef.current) {
+      void videoRef.current.play().catch(() => {});
+    }
+  };
 
   const handleFullScreen = () => {
     const el = videoRef.current || containerRef.current;
@@ -162,7 +184,17 @@ function RemoteVideoTile({
           )}
         </div>
       )}
-      <audio ref={audioRef} autoPlay playsInline muted={speakerMuted} className="hidden" />
+      <audio ref={audioRef} autoPlay playsInline muted={speakerMuted} className="sr-only" />
+      {audioBlocked && !speakerMuted && tile.stream && (
+        <button
+          type="button"
+          onClick={handleEnableAudio}
+          className="absolute inset-x-0 top-10 mx-auto w-fit z-10 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#B42318] text-white rounded-lg shadow-lg hover:bg-[#912018] cursor-pointer"
+        >
+          <Volume2 className="w-4 h-4" />
+          Tap to Hear Sound
+        </button>
+      )}
       <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-2">
         {tile.isHost || tile.isBroadcasting ? (
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-[#B42318] text-white rounded">
@@ -321,14 +353,20 @@ export function BuiltInVideoPanel({
       remoteStreamsRef.current.set(peerUid, remoteStream);
 
       pc.ontrack = (event) => {
+        const existingIds = new Set(remoteStream.getTracks().map((t) => t.id));
         if (event.streams && event.streams[0]) {
-          // Clone into a fresh MediaStream so React reliably re-binds audio/video elements
-          // when subsequent tracks (e.g. video after audio) arrive on the same stream.
-          remoteStreamsRef.current.set(peerUid, new MediaStream(event.streams[0].getTracks()));
-        } else {
-          remoteStream.addTrack(event.track);
-          remoteStreamsRef.current.set(peerUid, new MediaStream(remoteStream.getTracks()));
+          event.streams[0].getTracks().forEach((t) => {
+            if (!existingIds.has(t.id)) {
+              remoteStream.addTrack(t);
+              existingIds.add(t.id);
+            }
+          });
         }
+        if (event.track && !existingIds.has(event.track.id)) {
+          remoteStream.addTrack(event.track);
+        }
+        // Clone into a fresh MediaStream so React reliably re-binds audio/video elements
+        remoteStreamsRef.current.set(peerUid, new MediaStream(remoteStream.getTracks()));
         syncTiles();
       };
 
@@ -393,7 +431,8 @@ export function BuiltInVideoPanel({
 
   const handleIncomingSignal = useCallback(
     async (sig: WebRtcSignalDoc) => {
-      if (Date.now() - sig.createdAt > 120000) {
+      // Generous 10-minute window so phones with slightly skewed clocks don't drop live offers/answers
+      if (Date.now() - sig.createdAt > 10 * 60 * 1000) {
         void deleteWebRtcSignal(roomId, sig.id);
         return;
       }
