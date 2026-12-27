@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {ArrowRight, CheckCircle2, LogOut, Menu, Smartphone, X} from 'lucide-react';
+import {ArrowRight, CheckCircle2, LogOut, Menu, RefreshCw, Smartphone, X} from 'lucide-react';
 import {ASSETS, CENTER_CONTACT, LEARNER_LEVELS, TUTOR_PROFILES, buildWhatsAppUrl, formatCurrency} from '../lib/catalog';
 import {submitPublicInquiry} from '../lib/firestoreService';
 import {LIVE_APP_URL, PWAInstallButton} from './PWAInstallButton';
@@ -172,6 +172,27 @@ export function PublicView({
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    if ('serviceWorker' in navigator) {
+                      const reg = await navigator.serviceWorker.getRegistration();
+                      await reg?.update();
+                    }
+                  } catch {
+                    // Reload anyway
+                  }
+                  window.location.reload();
+                })();
+              }}
+              title="Refresh app"
+              aria-label="Refresh app"
+              className="inline-flex items-center justify-center p-2 text-[#52605A] border border-[#E2E5DE] bg-white rounded-md hover:bg-[#F1F2EE] hover:text-[#13201B] cursor-pointer shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
             <div className="hidden sm:block">
               <PWAInstallButton compact alwaysShow label="Get App" />
             </div>

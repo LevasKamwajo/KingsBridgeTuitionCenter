@@ -19,6 +19,7 @@ import {
   MessageSquare,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
@@ -207,6 +208,7 @@ export function PortalView({
   const [activeTab, setActiveTab] = useState<PortalTab>('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState('');
   const [reportStudent, setReportStudent] = useState<Student | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<PaymentReceipt | null>(null);
@@ -366,6 +368,31 @@ export function PortalView({
   const notify = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(''), 3400);
+  };
+
+  const handleManualRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+      notify('Refreshed latest portal data.');
+    } catch {
+      notify('Could not refresh right now. Check your internet connection.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleReloadApp = async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        await reg?.update();
+      }
+    } catch {
+      // Reload anyway
+    }
+    window.location.reload();
   };
 
   const isOwner = isDirectorOwnerEmail(profile.email);
@@ -1394,7 +1421,7 @@ export function PortalView({
               {roleLabel} · {profile.email}
             </p>
           </div>
-          <div className="flex items-center gap-3 text-xs font-medium">
+          <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
             <button
               type="button"
               onClick={onViewPublicSite}
@@ -1402,6 +1429,14 @@ export function PortalView({
             >
               <Globe className="w-3.5 h-3.5" />
               Website
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleReloadApp()}
+              className="inline-flex items-center gap-1 text-[#52605A] hover:text-[#0F4C3A] cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Update App
             </button>
             <button
               type="button"
@@ -1445,6 +1480,17 @@ export function PortalView({
               <span className="sm:hidden">
                 {isLearnerDisabled ? 'Paused' : !firstJoinableSession ? 'Locked' : 'Class'}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleManualRefresh()}
+              disabled={refreshing || loading}
+              title="Refresh latest data"
+              aria-label="Refresh latest data"
+              className="inline-flex items-center gap-1 p-1.5 sm:px-2.5 sm:py-2 text-xs font-semibold text-[#13201B] border border-[#E2E5DE] bg-white rounded-md hover:bg-[#F1F2EE] disabled:opacity-60 cursor-pointer shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing || loading ? 'animate-spin' : ''}`} />
+              <span className="hidden lg:inline">Refresh</span>
             </button>
             <button
               type="button"
