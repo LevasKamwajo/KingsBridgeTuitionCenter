@@ -357,12 +357,13 @@ service cloud.firestore {
 
     function isValidRoomParticipant(data) {
       return data.keys().hasAll(['uid', 'name', 'role', 'color', 'handRaised', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'role', 'color', 'handRaised', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'role', 'color', 'handRaised', 'isTyping', 'updatedAt'])
         && isValidId(data.uid)
         && isNonEmptyStr(data.name, 1, 80)
         && isNonEmptyStr(data.role, 1, 40)
         && isNonEmptyStr(data.color, 1, 24)
         && data.handRaised is bool
+        && (!('isTyping' in data) || data.isTyping is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -677,11 +678,11 @@ service cloud.firestore {
     match /classRooms/{roomId} {
       allow get: if isSignedIn() && isValidId(roomId) && roomId.size() <= 64;
       allow list: if isStaff();
-      allow create: if isSignedIn() && isValidId(roomId) && roomId.size() <= 64
+      allow create: if isStaff() && isValidId(roomId) && roomId.size() <= 64
         && isValidClassRoom(incoming())
         && incoming().roomId == roomId
         && incoming().updatedAt == request.time;
-      allow update: if isSignedIn() && isValidId(roomId) && roomId.size() <= 64
+      allow update: if isStaff() && isValidId(roomId) && roomId.size() <= 64
         && isValidClassRoom(incoming())
         && incoming().roomId == existing().roomId
         && incoming().updatedAt == request.time
@@ -691,13 +692,12 @@ service cloud.firestore {
       match /strokes/{strokeId} {
         allow get: if isSignedIn() && isValidId(roomId) && isValidId(strokeId);
         allow list: if isSignedIn() && isValidId(roomId);
-        allow create: if isSignedIn() && isValidId(roomId) && isValidId(strokeId)
+        allow create: if isStaff() && isValidId(roomId) && isValidId(strokeId)
           && isValidWhiteboardStroke(incoming())
           && incoming().authorId == request.auth.uid
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(strokeId)
-          && (isStaff() || existing().authorId == request.auth.uid);
+        allow delete: if isStaff() && isValidId(roomId) && isValidId(strokeId);
       }
 
       match /messages/{messageId} {
@@ -724,7 +724,7 @@ service cloud.firestore {
           && isValidRoomParticipant(incoming())
           && incoming().uid == existing().uid
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'color', 'handRaised', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'color', 'handRaised', 'isTyping', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(roomId) && isValidId(participantUid)
           && (request.auth.uid == participantUid || isAdmin());
       }

@@ -8,6 +8,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
   type Timestamp,
   type Unsubscribe,
@@ -54,6 +55,7 @@ export interface ClassroomParticipant {
   role: string;
   color: string;
   handRaised: boolean;
+  isTyping?: boolean;
   joinedAt: number;
 }
 
@@ -232,6 +234,7 @@ export function subscribeToClassroom(
             role: String(data.role || 'Learner'),
             color: String(data.color || '#0F4C3A'),
             handRaised: Boolean(data.handRaised),
+            isTyping: Boolean(data.isTyping),
             joinedAt: tsToMillis(data.updatedAt),
           };
         });
@@ -346,7 +349,7 @@ export async function sendClassroomMessage(
 
 export async function upsertClassroomParticipant(
   rawRoomId: string,
-  participant: {uid: string; name: string; role: string; color: string; handRaised: boolean},
+  participant: {uid: string; name: string; role: string; color: string; handRaised: boolean; isTyping?: boolean},
 ): Promise<void> {
   const roomId = sanitizeClassroomId(rawRoomId);
   const path = `classRooms/${roomId}/participants/${participant.uid}`;
@@ -357,10 +360,27 @@ export async function upsertClassroomParticipant(
       role: (participant.role || 'Learner').slice(0, 40),
       color: participant.color.slice(0, 24),
       handRaised: Boolean(participant.handRaised),
+      isTyping: Boolean(participant.isTyping),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function setClassroomTyping(
+  rawRoomId: string,
+  uid: string,
+  isTyping: boolean,
+): Promise<void> {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  try {
+    await updateDoc(doc(db, 'classRooms', roomId, 'participants', uid), {
+      isTyping: Boolean(isTyping),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal: participant doc may not exist yet or client may be briefly offline
   }
 }
 

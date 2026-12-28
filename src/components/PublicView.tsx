@@ -295,7 +295,7 @@ export function PublicView({
                 Structured ECZ tuition that builds calm, lasting exam confidence.
               </h1>
               <p className="text-base lg:text-lg text-[#52605A] leading-relaxed max-w-xl">
-                Focused tuition in Monze, Southern Province for Grades 5–12, Forms 1–6, and GCE external candidates—covering Mathematics, Pure Sciences, and English with an integrated live online classroom, shared whiteboard, and parent progress portal.
+                Focused tuition in Monze, Southern Province for Grades 10–12, Forms 1–6, and GCE external candidates—covering Mathematics, Pure Sciences, and English with an integrated live online classroom, shared whiteboard, and parent progress portal.
               </p>
               <div className="flex flex-wrap items-center gap-5 pt-1">
                 <a
@@ -338,7 +338,7 @@ export function PublicView({
           <div className="mt-12 grid grid-cols-1 sm:grid-cols-3 border-y border-[#E2E5DE] divide-y sm:divide-y-0 sm:divide-x divide-[#E2E5DE]">
             <div className="py-6 sm:pr-8">
               <p className="font-mono text-3xl font-semibold text-[#13201B] tabular-nums">ECZ</p>
-              <p className="mt-1 text-sm text-[#52605A]">Grades 5–12, Forms 1–6, School Certificate &amp; GCE</p>
+              <p className="mt-1 text-sm text-[#52605A]">Grades 10–12, Forms 1–6, School Certificate &amp; GCE</p>
             </div>
             <div className="py-6 sm:px-8">
               <p className="font-mono text-3xl font-semibold text-[#13201B] tabular-nums">Hybrid</p>
@@ -815,7 +815,7 @@ export function PublicView({
                         rows={3}
                         value={message}
                         onChange={(e) => setMessage(e.target.value)}
-                        placeholder="Share whether the learner is in Grade 5–12, Form 1–6, or GCE and which topics need support."
+                        placeholder="Share whether the learner is in Grade 10–12, Form 1–6, or GCE and which topics need support."
                         className="w-full px-3.5 py-2.5 text-sm border border-[#E2E5DE] rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C3A]/30 focus:border-[#0F4C3A]"
                       />
                     </label>

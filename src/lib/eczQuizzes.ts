@@ -291,7 +291,7 @@ export const ECZ_QUIZ_SETS: QuizSet[] = [
     subject: 'Exam Prep',
     title: 'Form 1–2, Grade 9 & Grade 7 Foundation Quiz',
     paperCode: 'JSSCE / Form 1–2',
-    level: 'Grades 5–9 · Forms 1–2',
+    level: 'Grades 7–10 · Forms 1–2',
     durationMinutes: 12,
     questions: [
       {

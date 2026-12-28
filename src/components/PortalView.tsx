@@ -42,6 +42,7 @@ import {
   getPermissionLabel,
   getStudentPaidSubjects,
   isTutorAssignedToSession,
+  normalizeSubjectMatches,
   parseSubjectsCsv,
   sanitizeId,
 } from '../lib/catalog';
@@ -270,10 +271,10 @@ export function PortalView({
   const [sessProvider, setSessProvider] = useState<MeetingProvider>('Jitsi Built-In');
   const [sessUrl, setSessUrl] = useState('');
 
-  // Instant Live Video subject launcher
-  const allowedLiveSubjects =
-    !isAdmin && myAssignedSubjects.length > 0 ? myAssignedSubjects : [...AVAILABLE_SUBJECTS];
-  const [liveSubject, setLiveSubject] = useState<string>(allowedLiveSubjects[0] || 'Mathematics');
+  // Strict tutor subject isolation: non-admin tutors only access their assigned subjects
+  const isRestrictedTutor = isStaff && !isAdmin;
+  const allowedLiveSubjects = isRestrictedTutor ? myAssignedSubjects : [...AVAILABLE_SUBJECTS];
+  const [liveSubject, setLiveSubject] = useState<string>(allowedLiveSubjects[0] || '');
   const [liveTopic, setLiveTopic] = useState('');
   const [liveProvider, setLiveProvider] = useState<MeetingProvider>('Jitsi Built-In');
   const [liveMeetingUrl, setLiveMeetingUrl] = useState('');
@@ -412,7 +413,7 @@ export function PortalView({
     {id: 'quizzes', label: 'ECZ Quizzes', Icon: ClipboardCheck, visible: true},
     {
       id: 'students',
-      label: isStaff ? 'Students' : 'My Learners',
+      label: isStaff ? 'Students' : 'My Profile',
       Icon: Users,
       visible:
         !isStaff ||
@@ -519,16 +520,65 @@ export function PortalView({
     });
   }, [isStaff, isAdmin, isOwner, myPermissions, tutorInvites, sessions, resources, assessments, attendance]);
 
+  const visibleCourses = useMemo(() => {
+    if (!isRestrictedTutor) return courses;
+    if (myAssignedSubjects.length === 0) return [];
+    return courses.filter((c) =>
+      normalizeSubjectMatches(myAssignedSubjects, {subject: c.subject, courseTitle: c.title}),
+    );
+  }, [isRestrictedTutor, myAssignedSubjects, courses]);
+
+  const visibleSessions = useMemo(() => {
+    if (!isRestrictedTutor) return sessions;
+    return sessions.filter((s) => isTutorAssignedToSession(s, myAssignedSubjects, isAdmin));
+  }, [isRestrictedTutor, myAssignedSubjects, isAdmin, sessions]);
+
+  const visibleStudents = useMemo(() => {
+    if (!isRestrictedTutor) return students;
+    if (myAssignedSubjects.length === 0) return [];
+    return students.filter(
+      (s) =>
+        normalizeSubjectMatches(myAssignedSubjects, {courseTitle: s.primaryCourse}) ||
+        getStudentPaidSubjects(s).some((ps) =>
+          normalizeSubjectMatches(myAssignedSubjects, {subject: ps, courseTitle: ps}),
+        ),
+    );
+  }, [isRestrictedTutor, myAssignedSubjects, students]);
+
+  const visibleAssessments = useMemo(() => {
+    if (!isRestrictedTutor) return assessments;
+    if (myAssignedSubjects.length === 0) return [];
+    return assessments.filter((a) =>
+      normalizeSubjectMatches(myAssignedSubjects, {courseTitle: a.courseTitle}),
+    );
+  }, [isRestrictedTutor, myAssignedSubjects, assessments]);
+
+  const visibleResources = useMemo(() => {
+    if (!isRestrictedTutor) return resources;
+    if (myAssignedSubjects.length === 0) return [];
+    return resources.filter((r) =>
+      normalizeSubjectMatches(myAssignedSubjects, {courseTitle: r.courseTitle}),
+    );
+  }, [isRestrictedTutor, myAssignedSubjects, resources]);
+
+  const visibleAttendance = useMemo(() => {
+    if (!isRestrictedTutor) return attendance;
+    if (myAssignedSubjects.length === 0) return [];
+    return attendance.filter((att) =>
+      normalizeSubjectMatches(myAssignedSubjects, {courseTitle: att.courseTitle}),
+    );
+  }, [isRestrictedTutor, myAssignedSubjects, attendance]);
+
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return students;
-    return students.filter(
+    if (!q) return visibleStudents;
+    return visibleStudents.filter(
       (s) =>
         s.fullName.toLowerCase().includes(q) ||
         s.primaryCourse.toLowerCase().includes(q) ||
         s.parentName.toLowerCase().includes(q),
     );
-  }, [students, searchQuery]);
+  }, [visibleStudents, searchQuery]);
 
   const totalPendingFees = useMemo(
     () => invoices.filter((i) => i.status !== 'Paid').reduce((acc, i) => acc + i.amount, 0),
@@ -917,9 +967,14 @@ export function PortalView({
 
   const handleStartLiveVideo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isRestrictedTutor && allowedLiveSubjects.length === 0) {
+      notify('No subjects are assigned to your tutor account yet. Ask Mr. Lovewell Moonze or Levas Kamwajo to assign your subjects.');
+      return;
+    }
     const chosenSubject = (
-      allowedLiveSubjects.includes(liveSubject) ? liveSubject : allowedLiveSubjects[0] || 'Mathematics'
+      allowedLiveSubjects.includes(liveSubject) ? liveSubject : allowedLiveSubjects[0] || ''
     ).trim();
+    if (!chosenSubject) return;
     const trimmedUrl = liveMeetingUrl.trim();
     if (liveProvider !== 'Jitsi Built-In' && !/^https?:\/\//i.test(trimmedUrl)) {
       notify(`Please paste a valid https:// ${liveProvider} link (or switch to Built-In Video).`);
@@ -1020,12 +1075,19 @@ export function PortalView({
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sessTitle.trim()) return;
+    if (isRestrictedTutor && allowedLiveSubjects.length === 0) {
+      notify('No subjects are assigned to your tutor account yet.');
+      return;
+    }
+    const effectiveSubject = allowedLiveSubjects.includes(sessSubject)
+      ? sessSubject
+      : allowedLiveSubjects[0] || sessSubject;
     setActionBusy(true);
     try {
       await createClassSession({
-        courseId: courses.find((c) => c.title === sessTitle)?.id || 'custom',
+        courseId: visibleCourses.find((c) => c.title === sessTitle)?.id || 'custom',
         courseTitle: sessTitle,
-        subject: sessSubject,
+        subject: effectiveSubject,
         tutorName: sessTutor,
         dateLabel: sessDate,
         startTime: sessStart,
@@ -1046,15 +1108,22 @@ export function PortalView({
 
   const handleCreateGrade = async (e: React.FormEvent) => {
     e.preventDefault();
-    const stu = students.find((s) => s.id === gradeStudentId) || students[0];
+    if (isRestrictedTutor && allowedLiveSubjects.length === 0) {
+      notify('No subjects are assigned to your tutor account yet.');
+      return;
+    }
+    const stu = visibleStudents.find((s) => s.id === gradeStudentId) || visibleStudents[0];
     if (!stu || !gradeTitle.trim()) return;
     setActionBusy(true);
     try {
+      const courseForGrade = isRestrictedTutor
+        ? visibleCourses[0]?.title || allowedLiveSubjects[0] || stu.primaryCourse
+        : stu.primaryCourse;
       await createAssessment({
         studentId: stu.id,
         studentName: stu.fullName,
         parentUid: stu.parentUid || profile.uid,
-        courseTitle: stu.primaryCourse,
+        courseTitle: courseForGrade,
         title: gradeTitle,
         score: Number(gradeScore) || 0,
         maxScore: Number(gradeMax) || 100,
@@ -1155,10 +1224,19 @@ export function PortalView({
   const handleCreateResource = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resTitle.trim()) return;
+    if (isRestrictedTutor && allowedLiveSubjects.length === 0) {
+      notify('No subjects are assigned to your tutor account yet.');
+      return;
+    }
+    const effectiveCourse = isRestrictedTutor
+      ? resCourse.trim() && normalizeSubjectMatches(myAssignedSubjects, {courseTitle: resCourse})
+        ? resCourse.trim()
+        : visibleCourses[0]?.title || allowedLiveSubjects[0]
+      : resCourse;
     setActionBusy(true);
     try {
       await createResource({
-        courseTitle: resCourse,
+        courseTitle: effectiveCourse,
         title: resTitle,
         kind: resKind,
         url: resUrl,
@@ -1234,11 +1312,12 @@ export function PortalView({
   }, [isStaff, students]);
 
   const firstJoinableSession = useMemo(() => {
+    if (isRestrictedTutor) return visibleSessions[0] || null;
     if (isStaff) return sessions[0] || PREVIEW_SESSION;
     if (isLearnerDisabled) return null;
     const pool = sessions.length > 0 ? sessions : [PREVIEW_SESSION];
     return pool.find((sess) => canLearnerAttendSession(sess, students, isStaff)) || null;
-  }, [isStaff, isLearnerDisabled, sessions, students]);
+  }, [isRestrictedTutor, isStaff, isLearnerDisabled, visibleSessions, sessions, students]);
 
   const generateTutorTempPassword = () => {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -1622,11 +1701,11 @@ export function PortalView({
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white border border-[#E2E5DE] rounded-lg p-5">
                   <p className="text-xs text-[#52605A]">{isStaff ? 'Enrolled Learners' : 'Linked Learners'}</p>
-                  <p className="mt-2 font-mono text-2xl font-semibold text-[#13201B] tabular-nums">{students.length}</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#13201B] tabular-nums">{visibleStudents.length}</p>
                 </div>
                 <div className="bg-white border border-[#E2E5DE] rounded-lg p-5">
                   <p className="text-xs text-[#52605A]">Scheduled Classes</p>
-                  <p className="mt-2 font-mono text-2xl font-semibold text-[#13201B] tabular-nums">{sessions.length}</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#13201B] tabular-nums">{visibleSessions.length}</p>
                 </div>
                 <div className="bg-white border border-[#E2E5DE] rounded-lg p-5">
                   <p className="text-xs text-[#52605A]">ECZ Quiz Attempts</p>
@@ -1826,9 +1905,15 @@ export function PortalView({
                       View Schedule
                     </button>
                   </div>
-                  {sessions.length === 0 ? (
+                  {visibleSessions.length === 0 ? (
                     <div className="py-6 text-sm text-[#52605A] flex items-center justify-between gap-4">
-                      <span>No sessions scheduled yet. Launch the instant classroom room to test it live.</span>
+                      <span>
+                        {isRestrictedTutor && myAssignedSubjects.length === 0
+                          ? 'No subjects assigned yet — ask Mr. Lovewell Moonze or Levas Kamwajo to assign your subjects.'
+                          : isRestrictedTutor
+                            ? 'No classes scheduled for your assigned subjects yet.'
+                            : 'No sessions scheduled yet. Launch the instant classroom room to test it live.'}
+                      </span>
                       {firstJoinableSession ? (
                         <button
                           type="button"
@@ -1837,7 +1922,7 @@ export function PortalView({
                         >
                           Open Room
                         </button>
-                      ) : (
+                      ) : !isStaff ? (
                         <button
                           type="button"
                           onClick={() => openPayForSubject(PREVIEW_SESSION.subject)}
@@ -1845,11 +1930,11 @@ export function PortalView({
                         >
                           Pay K100
                         </button>
-                      )}
+                      ) : null}
                     </div>
                   ) : (
                     <div className="divide-y divide-[#E2E5DE]">
-                      {sessions.slice(0, 5).map((sess) => {
+                      {visibleSessions.slice(0, 5).map((sess) => {
                         const allowed = canLearnerAttendSession(sess, students, isStaff);
                         const assignedToTutor = isTutorAssignedToSession(sess, myAssignedSubjects, isAdmin);
                         return (
@@ -2048,6 +2133,11 @@ export function PortalView({
                 </div>
 
                 {isStaff && (
+                  isRestrictedTutor && allowedLiveSubjects.length === 0 ? (
+                    <div className="bg-[#FDF8EE] border border-[#9C7125]/30 rounded-lg p-4 text-xs text-[#7A5616]">
+                      No subjects are assigned to your tutor account yet. Ask Mr. Lovewell Moonze or Levas Kamwajo to assign your subjects under Directors &amp; Tutors before starting a live class.
+                    </div>
+                  ) : (
                   <form
                     onSubmit={handleStartLiveVideo}
                     className="bg-[#F9F9F7] border border-[#E2E5DE] rounded-lg p-4 space-y-3"
@@ -2057,8 +2147,8 @@ export function PortalView({
                         <Video className="w-3.5 h-3.5 text-[#0F4C3A]" />
                         Start Instant Live Video Class
                       </p>
-                      {!isAdmin && myAssignedSubjects.length > 0 && (
-                        <span className="text-[11px] text-[#52605A]">Showing your assigned subjects</span>
+                      {isRestrictedTutor && (
+                        <span className="text-[11px] text-[#52605A]">Showing only your assigned subjects</span>
                       )}
                     </div>
                     <div className="grid sm:grid-cols-12 gap-3 items-end">
@@ -2146,11 +2236,12 @@ export function PortalView({
                       </button>
                     </div>
                   </form>
+                  )
                 )}
               </div>
 
               {isStaff && (() => {
-                const activeLiveIds = sessions
+                const activeLiveIds = visibleSessions
                   .filter((s) => s.status === 'Live' && !s.id.startsWith('instant-') && s.id !== 'preview-session')
                   .map((s) => s.id);
                 if (activeLiveIds.length === 0) return null;
@@ -2189,7 +2280,13 @@ export function PortalView({
               })()}
 
               <div className="grid md:grid-cols-2 gap-4">
-                {[...(sessions.length > 0 ? sessions : [PREVIEW_SESSION])]
+                {isRestrictedTutor && visibleSessions.length === 0 ? (
+                  <div className="md:col-span-2 bg-white border border-[#E2E5DE] rounded-lg p-6 text-sm text-[#52605A]">
+                    {myAssignedSubjects.length === 0
+                      ? 'No subjects are assigned to your tutor account yet. Contact Mr. Lovewell Moonze or Levas Kamwajo to assign your subjects.'
+                      : 'No live or scheduled classes for your assigned subjects yet.'}
+                  </div>
+                ) : [...(visibleSessions.length > 0 ? visibleSessions : [PREVIEW_SESSION])]
                   .sort((a, b) => {
                     const rank = (status: string) =>
                       status === 'Live' ? 0 : status === 'Scheduled' ? 1 : status === 'Completed' ? 2 : 3;
@@ -2931,10 +3028,15 @@ export function PortalView({
                 </div>
 
                 {showSessionForm && isStaff && (
+                  isRestrictedTutor && allowedLiveSubjects.length === 0 ? (
+                    <div className="bg-[#FDF8EE] border border-[#9C7125]/30 rounded-lg p-4 text-xs text-[#7A5616]">
+                      No subjects are assigned to your tutor account yet. Ask an admin to assign your subjects before scheduling classes.
+                    </div>
+                  ) : (
                   <form onSubmit={handleCreateSession} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-3 gap-4">
                     <input required value={sessTitle} onChange={(e) => setSessTitle(e.target.value)} placeholder="Course title" className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md" />
-                    <select value={sessSubject} onChange={(e) => setSessSubject(e.target.value)} className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white">
-                      {(!isAdmin && myAssignedSubjects.length > 0 ? myAssignedSubjects : AVAILABLE_SUBJECTS).map((subj) => (
+                    <select value={allowedLiveSubjects.includes(sessSubject) ? sessSubject : allowedLiveSubjects[0]} onChange={(e) => setSessSubject(e.target.value)} className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white">
+                      {allowedLiveSubjects.map((subj) => (
                         <option key={subj} value={subj}>{subj}</option>
                       ))}
                     </select>
@@ -2958,13 +3060,18 @@ export function PortalView({
                       <button type="submit" disabled={actionBusy} className="px-4 py-2 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md cursor-pointer">Create Session</button>
                     </div>
                   </form>
+                  )
                 )}
 
                 <div className="bg-white border border-[#E2E5DE] rounded-lg divide-y divide-[#E2E5DE]">
-                  {sessions.length === 0 ? (
-                    <p className="p-6 text-sm text-[#52605A]">No sessions scheduled yet.</p>
+                  {visibleSessions.length === 0 ? (
+                    <p className="p-6 text-sm text-[#52605A]">
+                      {isRestrictedTutor && myAssignedSubjects.length === 0
+                        ? 'No subjects assigned yet — ask an admin to assign your subjects.'
+                        : 'No sessions scheduled for your subjects yet.'}
+                    </p>
                   ) : (
-                    sessions.map((sess) => {
+                    visibleSessions.map((sess) => {
                       const allowed = canLearnerAttendSession(sess, students, isStaff);
                       const assignedToTutor = isTutorAssignedToSession(sess, myAssignedSubjects, isAdmin);
                       return (
@@ -3121,14 +3228,22 @@ export function PortalView({
                 )}
 
                 <div className="grid md:grid-cols-2 gap-4">
-                  {courses.map((c) => (
-                    <div key={c.id} className="bg-white border border-[#E2E5DE] rounded-lg p-5 space-y-2">
-                      <p className="text-xs text-[#52605A]">{c.subject} · {c.level} · {c.format}</p>
-                      <h3 className="font-serif text-lg font-semibold text-[#13201B]">{c.title}</h3>
-                      <p className="text-xs text-[#52605A]">{c.schedule} · {c.tutorName}</p>
-                      <p className="font-mono text-sm font-semibold text-[#13201B] tabular-nums pt-1">{formatCurrency(c.monthlyFee)} / month</p>
-                    </div>
-                  ))}
+                  {visibleCourses.length === 0 ? (
+                    <p className="md:col-span-2 bg-white border border-[#E2E5DE] rounded-lg p-6 text-sm text-[#52605A]">
+                      {isRestrictedTutor && myAssignedSubjects.length === 0
+                        ? 'No subjects assigned yet — ask Mr. Lovewell Moonze or Levas Kamwajo to assign your subjects.'
+                        : 'No programs matched your assigned subjects.'}
+                    </p>
+                  ) : (
+                    visibleCourses.map((c) => (
+                      <div key={c.id} className="bg-white border border-[#E2E5DE] rounded-lg p-5 space-y-2">
+                        <p className="text-xs text-[#52605A]">{c.subject} · {c.level} · {c.format}</p>
+                        <h3 className="font-serif text-lg font-semibold text-[#13201B]">{c.title}</h3>
+                        <p className="text-xs text-[#52605A]">{c.schedule} · {c.tutorName}</p>
+                        <p className="font-mono text-sm font-semibold text-[#13201B] tabular-nums pt-1">{formatCurrency(c.monthlyFee)} / month</p>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </div>
@@ -3137,11 +3252,11 @@ export function PortalView({
           {/* ATTENDANCE TAB */}
           {activeTab === 'attendance' && (
             <div className="space-y-6">
-              {isStaff && students.length > 0 && sessions.length > 0 && (
+              {isStaff && visibleStudents.length > 0 && visibleSessions.length > 0 && (
                 <section className="bg-white border border-[#E2E5DE] rounded-lg p-6 space-y-4">
-                  <h2 className="font-serif text-lg font-semibold text-[#13201B]">Quick Roll Call ({sessions[0].courseTitle})</h2>
+                  <h2 className="font-serif text-lg font-semibold text-[#13201B]">Quick Roll Call ({visibleSessions[0].courseTitle})</h2>
                   <div className="divide-y divide-[#E2E5DE]">
-                    {students.map((stu) => (
+                    {visibleStudents.map((stu) => (
                       <div key={stu.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                         <div>
                           <p className="text-sm font-medium text-[#13201B]">{stu.fullName}</p>
@@ -3153,7 +3268,7 @@ export function PortalView({
                               key={status}
                               type="button"
                               disabled={actionBusy}
-                              onClick={() => handleMarkAttendance(stu, sessions[0], status)}
+                              onClick={() => handleMarkAttendance(stu, visibleSessions[0], status)}
                               className="px-3 py-1 text-xs font-medium border border-[#E2E5DE] rounded hover:bg-[#E8F0ED] hover:text-[#0F4C3A] cursor-pointer"
                             >
                               {status}
@@ -3178,14 +3293,14 @@ export function PortalView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E5DE]">
-                    {attendance.length === 0 ? (
+                    {visibleAttendance.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="px-4 py-8 text-center text-[#52605A]">
                           No attendance logs recorded yet. Online classroom check-ins and roll calls appear here.
                         </td>
                       </tr>
                     ) : (
-                      attendance.map((rec) => (
+                      visibleAttendance.map((rec) => (
                         <tr key={rec.id}>
                           <td className="px-4 py-3 font-mono text-xs text-[#52605A]">{rec.dateLabel}</td>
                           <td className="px-4 py-3 font-medium text-[#13201B]">{rec.studentName}</td>
@@ -3206,7 +3321,7 @@ export function PortalView({
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  {students.slice(0, 4).map((s) => (
+                  {visibleStudents.slice(0, 4).map((s) => (
                     <button
                       key={s.id}
                       type="button"
@@ -3233,7 +3348,7 @@ export function PortalView({
               {showGradeForm && isStaff && (
                 <form onSubmit={handleCreateGrade} className="bg-white border border-[#E2E5DE] rounded-lg p-6 grid sm:grid-cols-3 gap-4">
                   <select value={gradeStudentId} onChange={(e) => setGradeStudentId(e.target.value)} className="px-3 py-2 text-sm border border-[#E2E5DE] rounded-md bg-white">
-                    {students.map((s) => (
+                    {visibleStudents.map((s) => (
                       <option key={s.id} value={s.id}>{s.fullName}</option>
                     ))}
                   </select>
@@ -3250,10 +3365,10 @@ export function PortalView({
               )}
 
               <div className="bg-white border border-[#E2E5DE] rounded-lg divide-y divide-[#E2E5DE]">
-                {assessments.length === 0 ? (
-                  <p className="p-6 text-sm text-[#52605A]">No assessment scores logged yet.</p>
+                {visibleAssessments.length === 0 ? (
+                  <p className="p-6 text-sm text-[#52605A]">No assessment scores logged for your subjects yet.</p>
                 ) : (
-                  assessments.map((a) => (
+                  visibleAssessments.map((a) => (
                     <div key={a.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="space-y-1">
                         <p className="text-xs text-[#52605A]">{a.studentName} · {a.courseTitle} · {a.gradeLabel}</p>
@@ -3579,10 +3694,14 @@ export function PortalView({
               )}
 
               <div className="grid md:grid-cols-2 gap-4">
-                {resources.length === 0 ? (
-                  <p className="text-sm text-[#52605A]">No handouts or recordings published yet.</p>
+                {visibleResources.length === 0 ? (
+                  <p className="text-sm text-[#52605A]">
+                    {isRestrictedTutor && myAssignedSubjects.length === 0
+                      ? 'No subjects assigned yet — ask Mr. Lovewell Moonze or Levas Kamwajo to assign your subjects.'
+                      : 'No handouts or recordings published for your subjects yet.'}
+                  </p>
                 ) : (
-                  resources.map((res) => (
+                  visibleResources.map((res) => (
                     <div key={res.id} className="bg-white border border-[#E2E5DE] rounded-lg p-5 flex items-start justify-between gap-4">
                       <div className="space-y-1">
                         <p className="text-xs text-[#52605A]">{res.kind} · {res.courseTitle}</p>

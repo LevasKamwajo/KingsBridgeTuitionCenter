@@ -32,7 +32,6 @@ export function buildWhatsAppUrl(text: string, customDigits?: string): string {
 }
 
 export const LEARNER_LEVELS = [
-  'Grade 5',
   'Grade 6',
   'Grade 7',
   'Grade 8',
@@ -52,11 +51,11 @@ export const LEARNER_LEVELS = [
 export const TUTOR_PROFILES = [
   {
     name: 'Mr. Lovewell Moonze',
-    role: 'Founder & Lead Mathematics Tutor',
-    credentials: 'BSc Ed Mathematics, University of Zambia',
-    bio: 'Founded KingsBridge Tuition Center in Monze to give learners structured ECZ exam coaching in Mathematics, Additional Mathematics, and GCE revision.',
+    role: 'Founder & Lead Biology & Chemistry Tutor',
+    credentials: 'Bachelor of Science with Education — Biology and Chemistry',
+    bio: 'Founded KingsBridge Tuition Center in Monze to give learners structured ECZ exam coaching in Biology, Chemistry, and GCE revision.',
     photo: ASSETS.founderMoonze,
-    subjects: 'Mathematics (4024) · Add Maths (4030) · GCE',
+    subjects: 'Biology (5090) · Chemistry (5070) · GCE',
   },
 ];
 
@@ -67,7 +66,7 @@ export const PUBLIC_COURSES_FALLBACK: Course[] = [
     subject: 'Mathematics',
     level: 'Grades 10–12 · Forms 3–6 & GCE',
     format: 'Hybrid',
-    tutorName: 'Mr. Lovewell Moonze',
+    tutorName: 'Mathematics Department Tutor',
     schedule: 'Tue & Thu · 16:30–18:00 CAT',
     monthlyFee: 100,
     capacity: 10,
@@ -82,7 +81,7 @@ export const PUBLIC_COURSES_FALLBACK: Course[] = [
     subject: 'Mathematics',
     level: 'Grades 10–12 · Forms 3–6',
     format: 'Online Live',
-    tutorName: 'Mr. Lovewell Moonze',
+    tutorName: 'Mathematics Department Tutor',
     schedule: 'Mon & Wed · 17:30–19:00 CAT',
     monthlyFee: 100,
     capacity: 8,
@@ -140,7 +139,7 @@ export const PUBLIC_COURSES_FALLBACK: Course[] = [
     id: 'course-g9-g7-prep',
     title: 'Grade 9 & Grade 7 ECZ Exam Prep',
     subject: 'Exam Prep',
-    level: 'Grades 5–9 · Forms 1–2',
+    level: 'Grades 7–10 · Forms 1–2',
     format: 'Hybrid',
     tutorName: 'Mr. Lovewell Moonze',
     schedule: 'Sat · 11:30–13:30 CAT',
@@ -158,7 +157,7 @@ export const PREVIEW_SESSION: ClassSession = {
   courseId: 'course-ecz-maths-4024',
   courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
   subject: 'Mathematics',
-  tutorName: 'Mr. Lovewell Moonze',
+  tutorName: 'Mathematics Department Tutor',
   dateLabel: 'Live Demo Room',
   startTime: '16:30',
   endTime: '18:00',
@@ -179,7 +178,7 @@ export const PREVIEW_RESOURCES: ResourceItem[] = [
     url: '',
     summary: 'Worked past-paper questions from 2021–2025 ECZ Mathematics (4024) exams with step-by-step marking points.',
     visibility: 'enrolled',
-    authorName: 'Mr. Lovewell Moonze',
+    authorName: 'Mathematics Department Tutor',
   },
   {
     id: 'res-preview-2',
@@ -189,7 +188,7 @@ export const PREVIEW_RESOURCES: ResourceItem[] = [
     url: '',
     summary: 'Clear formula guide and common pitfalls for Section B structured ECZ examination questions.',
     visibility: 'enrolled',
-    authorName: 'Mr. Lovewell Moonze',
+    authorName: 'Mathematics Department Tutor',
   },
 ];
 
@@ -308,7 +307,7 @@ export function isTutorAssignedToSession(
   isAdmin: boolean,
 ): boolean {
   if (isAdmin) return true;
-  if (assignedSubjects.length === 0) return true;
+  if (assignedSubjects.length === 0) return false;
   return normalizeSubjectMatches(assignedSubjects, session);
 }
 

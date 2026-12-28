@@ -67,7 +67,7 @@ function mapStudentDoc(id: string, raw: Record<string, unknown>): Student {
 }
 
 function mapTutorInviteDoc(id: string, raw: Record<string, unknown>): TutorInvite {
-  const csv = typeof raw.assignedSubjectsCsv === 'string'
+  const csv = typeof raw.assignedSubjectsCsv === 'string' && raw.assignedSubjectsCsv.trim()
     ? raw.assignedSubjectsCsv
     : typeof raw.subjectArea === 'string'
       ? raw.subjectArea
@@ -1176,7 +1176,7 @@ export async function seedSampleCenterData(): Promise<void> {
     courseId: 'course-ecz-maths-4024',
     courseTitle: 'ECZ Mathematics (4024) — SC & GCE',
     subject: 'Mathematics',
-    tutorName: 'Mr. Lovewell Moonze',
+    tutorName: 'Mathematics Department Tutor',
     dateLabel: 'Today',
     startTime: '16:30',
     endTime: '18:00',
@@ -1258,7 +1258,7 @@ export async function seedSampleCenterData(): Promise<void> {
     summary: 'Graded ECZ past-paper practice pack covering matrices, vectors, linear programming, and circle theorems.',
     visibility: 'enrolled',
     authorUid: uid,
-    authorName: 'Mr. Lovewell Moonze',
+    authorName: 'Mathematics Department Tutor',
     createdAt: serverTimestamp(),
   });
 

@@ -35,6 +35,7 @@ import {
   saveClassroomStroke,
   saveRoomTheme,
   sendClassroomMessage,
+  setClassroomTyping,
   subscribeToClassroom,
   upsertClassroomParticipant,
   type BoardTheme,
@@ -149,6 +150,13 @@ export function LiveClassroomView({
   const isDrawingRef = useRef(false);
   const activeStrokeRef = useRef<WhiteboardStroke | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
+  const lastTypingSentRef = useRef<number>(0);
+  const isTypingSentRef = useRef<boolean>(false);
+  const [typingTick, setTypingTick] = useState(0);
+
+  const canWriteBoard = !isAuthenticated || isStaff;
+  const canModerateBoard = canWriteBoard;
 
   const roomId = sanitizeClassroomId(session.roomId || 'kb-general');
   const myColor = PARTICIPANT_COLORS[userId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % PARTICIPANT_COLORS.length];
@@ -222,10 +230,22 @@ export function LiveClassroomView({
     }).catch((err) => console.error('Could not join roster:', err));
 
     return () => {
+      if (typingTimerRef.current !== null) {
+        window.clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
+      isTypingSentRef.current = false;
       unsub();
       void removeClassroomParticipant(roomId, userId);
     };
   }, [isAuthenticated, roomId, userId, userName, userRole, myColor]);
+
+  const anyOtherTyping = participants.some((p) => p.userId !== userId && p.isTyping);
+  useEffect(() => {
+    if (!anyOtherTyping) return;
+    const id = window.setInterval(() => setTypingTick((t) => t + 1), 3000);
+    return () => window.clearInterval(id);
+  }, [anyOtherTyping]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({behavior: 'smooth'});
@@ -357,6 +377,7 @@ export function LiveClassroomView({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!canWriteBoard) return;
     const pt = getNormalizedPoint(e);
 
     if (tool === 'text') {
@@ -383,7 +404,7 @@ export function LiveClassroomView({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawingRef.current || !activeStrokeRef.current) return;
+    if (!canWriteBoard || !isDrawingRef.current || !activeStrokeRef.current) return;
     const pt = getNormalizedPoint(e);
     const s = activeStrokeRef.current;
     if (s.points) {
@@ -396,16 +417,15 @@ export function LiveClassroomView({
   };
 
   const handlePointerUp = () => {
-    if (!isDrawingRef.current || !activeStrokeRef.current) return;
+    if (!canWriteBoard || !isDrawingRef.current || !activeStrokeRef.current) return;
     const finished = activeStrokeRef.current;
     isDrawingRef.current = false;
     activeStrokeRef.current = null;
     emitStroke(finished);
   };
 
-  const canModerateBoard = !isAuthenticated || userRole === 'Founder / Director' || userRole === 'Tutor';
-
   const handleUndo = () => {
+    if (!canWriteBoard) return;
     const ownedLast = [...strokes].reverse().find((s) => s.authorId === userId);
     const last = canModerateBoard ? ownedLast || strokes[strokes.length - 1] : ownedLast;
     if (!last) return;
@@ -418,6 +438,7 @@ export function LiveClassroomView({
   };
 
   const handleClearBoard = () => {
+    if (!canWriteBoard) return;
     const targets = canModerateBoard ? strokes : strokes.filter((s) => s.authorId === userId);
     const ids = targets.map((s) => s.id);
     if (canModerateBoard) {
@@ -433,6 +454,7 @@ export function LiveClassroomView({
   };
 
   const handleThemeChange = (nextTheme: BoardTheme) => {
+    if (!canWriteBoard) return;
     setBoardTheme(nextTheme);
     if (nextTheme === 'chalkboard' && color === '#13201B') setColor('#FFFFFF');
     if (nextTheme !== 'chalkboard' && color === '#FFFFFF') setColor('#0F4C3A');
@@ -452,11 +474,52 @@ export function LiveClassroomView({
     link.click();
   };
 
+  const handleChatInputChange = (nextVal: string) => {
+    setChatInput(nextVal);
+    if (!isAuthenticated) return;
+
+    if (typingTimerRef.current !== null) {
+      window.clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+
+    if (!nextVal.trim()) {
+      if (isTypingSentRef.current) {
+        isTypingSentRef.current = false;
+        void setClassroomTyping(roomId, userId, false);
+      }
+      return;
+    }
+
+    const now = Date.now();
+    if (!isTypingSentRef.current || now - lastTypingSentRef.current >= 4000) {
+      isTypingSentRef.current = true;
+      lastTypingSentRef.current = now;
+      void setClassroomTyping(roomId, userId, true);
+    }
+
+    typingTimerRef.current = window.setTimeout(() => {
+      typingTimerRef.current = null;
+      if (isTypingSentRef.current) {
+        isTypingSentRef.current = false;
+        void setClassroomTyping(roomId, userId, false);
+      }
+    }, 3500);
+  };
+
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = chatInput.trim();
     if (!trimmed || chatSending) return;
     setChatError('');
+    if (typingTimerRef.current !== null) {
+      window.clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (isAuthenticated && isTypingSentRef.current) {
+      isTypingSentRef.current = false;
+      void setClassroomTyping(roomId, userId, false);
+    }
     const id = `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     if (!isAuthenticated) {
       setMessages((prev) => [
@@ -507,9 +570,23 @@ export function LiveClassroomView({
         role: userRole,
         color: myColor,
         handRaised: next,
+        isTyping: isTypingSentRef.current,
       }).catch((err) => console.error('Could not toggle hand:', err));
     }
   };
+
+  const nowForTyping = typingTick >= 0 ? Date.now() : Date.now();
+  const activeTypers = participants.filter(
+    (p) => p.userId !== userId && p.isTyping && nowForTyping - p.joinedAt < 12000,
+  );
+  const typingLabel =
+    activeTypers.length === 0
+      ? ''
+      : activeTypers.length === 1
+        ? `${activeTypers[0].name} is typing...`
+        : activeTypers.length === 2
+          ? `${activeTypers[0].name} and ${activeTypers[1].name} are typing...`
+          : `${activeTypers.length} people are typing...`;
 
   const handleMarkAttendance = async () => {
     if (!onLogAttendance || attendanceBusy || attendanceSaved) return;
@@ -699,102 +776,119 @@ export function LiveClassroomView({
               )}
 
               {/* Whiteboard Toolbar */}
-              <div className="bg-white border-b border-[#E2E5DE] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1 overflow-x-auto">
-                  {(
-                    [
-                      {id: 'pen', label: 'Pen', Icon: PenTool},
-                      {id: 'highlighter', label: 'Highlight', Icon: Highlighter},
-                      {id: 'line', label: 'Line', Icon: Minus},
-                      {id: 'rect', label: 'Rect', Icon: Square},
-                      {id: 'circle', label: 'Circle', Icon: Circle},
-                      {id: 'text', label: 'Text', Icon: Type},
-                      {id: 'eraser', label: 'Erase', Icon: Eraser},
-                    ] as const
-                  ).map(({id, label, Icon}) => (
-                    <button
-                      key={id}
-                      type="button"
-                      title={label}
-                      onClick={() => setTool(id)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        tool === id
-                          ? 'bg-[#0F4C3A] text-white'
-                          : 'text-[#52605A] hover:bg-[#F1F2EE] hover:text-[#13201B]'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span className="hidden xl:inline">{label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-3 flex-wrap">
-                  <div className="flex items-center gap-1.5">
-                    {COLORS.map((hex) => (
+              {canWriteBoard ? (
+                <div className="bg-white border-b border-[#E2E5DE] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 overflow-x-auto">
+                    {(
+                      [
+                        {id: 'pen', label: 'Pen', Icon: PenTool},
+                        {id: 'highlighter', label: 'Highlight', Icon: Highlighter},
+                        {id: 'line', label: 'Line', Icon: Minus},
+                        {id: 'rect', label: 'Rect', Icon: Square},
+                        {id: 'circle', label: 'Circle', Icon: Circle},
+                        {id: 'text', label: 'Text', Icon: Type},
+                        {id: 'eraser', label: 'Erase', Icon: Eraser},
+                      ] as const
+                    ).map(({id, label, Icon}) => (
                       <button
-                        key={hex}
+                        key={id}
                         type="button"
-                        aria-label={`Color ${hex}`}
-                        onClick={() => setColor(hex)}
-                        className={`w-5 h-5 rounded-full border cursor-pointer ${
-                          color === hex ? 'ring-2 ring-offset-1 ring-[#0F4C3A] border-[#13201B]' : 'border-[#CBD0C8]'
+                        title={label}
+                        onClick={() => setTool(id)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          tool === id
+                            ? 'bg-[#0F4C3A] text-white'
+                            : 'text-[#52605A] hover:bg-[#F1F2EE] hover:text-[#13201B]'
                         }`}
-                        style={{backgroundColor: hex}}
-                      />
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span className="hidden xl:inline">{label}</span>
+                      </button>
                     ))}
                   </div>
 
-                  <label className="hidden sm:flex items-center gap-1.5 text-[11px] text-[#52605A]">
-                    <span>Size {strokeWidth}</span>
-                    <input
-                      type="range"
-                      min={1}
-                      max={10}
-                      value={strokeWidth}
-                      onChange={(e) => setStrokeWidth(Number(e.target.value))}
-                      className="w-16 accent-[#0F4C3A]"
-                    />
-                  </label>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      {COLORS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          aria-label={`Color ${hex}`}
+                          onClick={() => setColor(hex)}
+                          className={`w-5 h-5 rounded-full border cursor-pointer ${
+                            color === hex ? 'ring-2 ring-offset-1 ring-[#0F4C3A] border-[#13201B]' : 'border-[#CBD0C8]'
+                          }`}
+                          style={{backgroundColor: hex}}
+                        />
+                      ))}
+                    </div>
 
-                  <select
-                    value={boardTheme}
-                    onChange={(e) => handleThemeChange(e.target.value as BoardTheme)}
-                    className="text-xs border border-[#E2E5DE] rounded px-2 py-1 bg-white text-[#13201B]"
-                  >
-                    <option value="whiteboard">Whiteboard</option>
-                    <option value="grid">Graph Grid</option>
-                    <option value="chalkboard">Chalkboard</option>
-                  </select>
+                    <label className="hidden sm:flex items-center gap-1.5 text-[11px] text-[#52605A]">
+                      <span>Size {strokeWidth}</span>
+                      <input
+                        type="range"
+                        min={1}
+                        max={10}
+                        value={strokeWidth}
+                        onChange={(e) => setStrokeWidth(Number(e.target.value))}
+                        className="w-16 accent-[#0F4C3A]"
+                      />
+                    </label>
 
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      title="Undo"
-                      onClick={handleUndo}
-                      className="p-1.5 text-[#52605A] hover:text-[#13201B] hover:bg-[#F1F2EE] rounded cursor-pointer"
+                    <select
+                      value={boardTheme}
+                      onChange={(e) => handleThemeChange(e.target.value as BoardTheme)}
+                      className="text-xs border border-[#E2E5DE] rounded px-2 py-1 bg-white text-[#13201B]"
                     >
-                      <Undo2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Export PNG"
-                      onClick={handleExportPng}
-                      className="p-1.5 text-[#52605A] hover:text-[#13201B] hover:bg-[#F1F2EE] rounded cursor-pointer"
-                    >
-                      <Download className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Clear Board"
-                      onClick={handleClearBoard}
-                      className="p-1.5 text-[#B42318] hover:bg-[#FEE4E2] rounded cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      <option value="whiteboard">Whiteboard</option>
+                      <option value="grid">Graph Grid</option>
+                      <option value="chalkboard">Chalkboard</option>
+                    </select>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        title="Undo"
+                        onClick={handleUndo}
+                        className="p-1.5 text-[#52605A] hover:text-[#13201B] hover:bg-[#F1F2EE] rounded cursor-pointer"
+                      >
+                        <Undo2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Export PNG"
+                        onClick={handleExportPng}
+                        className="p-1.5 text-[#52605A] hover:text-[#13201B] hover:bg-[#F1F2EE] rounded cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Clear Board"
+                        onClick={handleClearBoard}
+                        className="p-1.5 text-[#B42318] hover:bg-[#FEE4E2] rounded cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="bg-white border-b border-[#E2E5DE] px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#52605A]">
+                    View Only — Only your tutor can write on the whiteboard. Use Chat or Raise Hand to ask a question.
+                  </span>
+                  <button
+                    type="button"
+                    title="Export PNG"
+                    onClick={handleExportPng}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#13201B] border border-[#E2E5DE] rounded hover:bg-[#F1F2EE] cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export PNG
+                  </button>
+                </div>
+              )}
 
               {/* Interactive Canvas Surface */}
               <div className="relative flex-1 min-h-[420px] overflow-hidden select-none">
@@ -804,12 +898,15 @@ export function LiveClassroomView({
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerUp}
                   onPointerLeave={handlePointerUp}
-                  className="w-full h-full block touch-none cursor-crosshair"
+                  className={`w-full h-full block touch-none ${
+                    canWriteBoard ? 'cursor-crosshair' : 'pointer-events-none cursor-default'
+                  }`}
                 />
-                {textDraft && (
+                {canWriteBoard && textDraft && (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
+                      if (!canWriteBoard) return;
                       const val = textDraft.value.trim();
                       if (val) {
                         emitStroke({
@@ -1104,11 +1201,21 @@ export function LiveClassroomView({
                   {chatError}
                 </div>
               )}
+              {typingLabel && (
+                <div className="px-4 py-1.5 text-[11px] font-medium text-[#0F4C3A] bg-[#F9F9F7] border-t border-[#E2E5DE] flex items-center gap-1.5">
+                  <span className="inline-flex gap-0.5" aria-hidden="true">
+                    <span className="w-1 h-1 rounded-full bg-[#0F4C3A] animate-bounce" />
+                    <span className="w-1 h-1 rounded-full bg-[#0F4C3A] animate-bounce [animation-delay:120ms]" />
+                    <span className="w-1 h-1 rounded-full bg-[#0F4C3A] animate-bounce [animation-delay:240ms]" />
+                  </span>
+                  <span className="truncate">{typingLabel}</span>
+                </div>
+              )}
               <form onSubmit={handleSendChat} className="p-3 border-t border-[#E2E5DE] flex items-center gap-2">
                 <input
                   type="text"
                   value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
+                  onChange={(e) => handleChatInputChange(e.target.value)}
                   disabled={chatSending}
                   placeholder="Ask a question or post notes..."
                   className="flex-1 px-3 py-2 text-sm border border-[#E2E5DE] rounded-md focus:outline-none focus:border-[#0F4C3A] disabled:opacity-60"
