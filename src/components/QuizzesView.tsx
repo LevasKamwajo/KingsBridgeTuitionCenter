@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -193,12 +193,42 @@ export function QuizzesView({
       ? quizSubject
       : creatableSubjects[0] || '';
 
+  const quizHistoryPushedRef = useRef(false);
+
   const handleStart = (quiz: QuizSet) => {
     setSelectedSet(quiz);
     setAnswers({});
     setSubmitted(false);
     setSavedNotice(false);
+    if (!quizHistoryPushedRef.current) {
+      quizHistoryPushedRef.current = true;
+      window.history.pushState(
+        {...(window.history.state || {}), kbQuizOpen: true},
+        '',
+        window.location.href,
+      );
+    }
   };
+
+  const handleCloseQuiz = () => {
+    if (quizHistoryPushedRef.current) {
+      quizHistoryPushedRef.current = false;
+      window.history.back();
+      return;
+    }
+    setSelectedSet(null);
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (quizHistoryPushedRef.current) {
+        quizHistoryPushedRef.current = false;
+        setSelectedSet(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const handleSubmit = async () => {
     if (!selectedSet) return;
@@ -770,7 +800,7 @@ export function QuizzesView({
             <div>
               <button
                 type="button"
-                onClick={() => setSelectedSet(null)}
+                onClick={handleCloseQuiz}
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52605A] hover:text-[#13201B] mb-2 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -913,13 +943,30 @@ export function QuizzesView({
     return (
       <div className="min-h-screen bg-[#F9F9F7] text-[#13201B]">
         <header className="sticky top-0 z-30 h-16 bg-white border-b border-[#E2E5DE] px-4 sm:px-6 flex items-center justify-between gap-3 no-print">
-          <button
-            type="button"
-            onClick={onBack}
-            className="font-serif text-lg sm:text-xl font-semibold tracking-tight text-[#13201B] cursor-pointer whitespace-nowrap"
-          >
-            KingsBridge
-          </button>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedSet) {
+                  handleCloseQuiz();
+                } else {
+                  onBack?.();
+                }
+              }}
+              aria-label="Go back"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#13201B] bg-[#F9F9F7] border border-[#CBD0C8] rounded-md hover:bg-[#E8F0ED] hover:border-[#0F4C3A] hover:text-[#0F4C3A] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>Back</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onBack?.()}
+              className="font-serif text-lg sm:text-xl font-semibold tracking-tight text-[#13201B] cursor-pointer whitespace-nowrap"
+            >
+              KingsBridge
+            </button>
+          </div>
           <div className="flex items-center gap-3 shrink-0">
             <span className="hidden sm:inline text-xs text-[#52605A]">Monze, Zambia · ECZ Practice Center</span>
             {isAuthenticated && onSignOut && (

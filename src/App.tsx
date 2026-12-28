@@ -37,6 +37,7 @@ import type {
   Inquiry,
   Invoice,
   PaymentReceipt,
+  PortalTab,
   PublicTutor,
   QuizAttempt,
   ResourceItem,
@@ -46,6 +47,12 @@ import type {
 } from './types';
 
 type AppView = 'public' | 'portal' | 'classroom' | 'quizzes';
+
+interface KbHistoryState {
+  kbView: AppView;
+  kbTab?: PortalTab;
+  kbQuizOpen?: boolean;
+}
 
 export default function App() {
   const [view, setView] = useState<AppView>('public');
@@ -74,7 +81,91 @@ export default function App() {
   const [myPermissions, setMyPermissions] = useState<string[]>([]);
   const [activeSession, setActiveSession] = useState<ClassSession>(PREVIEW_SESSION);
   const [classroomStageMode, setClassroomStageMode] = useState<'whiteboard' | 'video'>('whiteboard');
+  const [portalTab, setPortalTab] = useState<PortalTab>('overview');
   const pendingLiveLinkRef = useRef<{roomId: string; subject: string; title: string} | null>(null);
+  const historyDepthRef = useRef(0);
+  const profileRef = useRef<UserProfile | null>(null);
+  profileRef.current = profile;
+
+  const navigateView = useCallback(
+    (nextView: AppView, opts?: {replace?: boolean; tab?: PortalTab}) => {
+      setView(nextView);
+      if (opts?.tab) {
+        setPortalTab(opts.tab);
+      }
+      const nextState: KbHistoryState = {
+        kbView: nextView,
+        ...(nextView === 'portal' ? {kbTab: opts?.tab || portalTab} : {}),
+      };
+      if (opts?.replace) {
+        window.history.replaceState(nextState, '', window.location.pathname + window.location.search);
+      } else {
+        historyDepthRef.current += 1;
+        window.history.pushState(nextState, '', window.location.pathname + window.location.search);
+      }
+    },
+    [portalTab],
+  );
+
+  const handlePortalTabChange = useCallback((nextTab: PortalTab) => {
+    setPortalTab(nextTab);
+    historyDepthRef.current += 1;
+    const nextState: KbHistoryState = {kbView: 'portal', kbTab: nextTab};
+    window.history.pushState(nextState, '', window.location.pathname + window.location.search);
+  }, []);
+
+  const handleBackNavigation = useCallback(
+    (fallbackView?: AppView) => {
+      if (historyDepthRef.current > 0) {
+        window.history.back();
+        return;
+      }
+      const target: AppView = fallbackView || (profileRef.current ? 'portal' : 'public');
+      if (target === 'portal') {
+        setPortalTab('overview');
+      }
+      setView(target);
+      window.history.replaceState(
+        {kbView: target, ...(target === 'portal' ? {kbTab: 'overview' as PortalTab} : {})} satisfies KbHistoryState,
+        '',
+        window.location.pathname,
+      );
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const initialParams = new URLSearchParams(window.location.search);
+    const reqView = initialParams.get('view');
+    const initialView: AppView =
+      reqView === 'portal' ? 'portal' : reqView === 'quizzes' ? 'quizzes' : 'public';
+    const currentState = (window.history.state || {}) as Partial<KbHistoryState>;
+    if (!currentState.kbView) {
+      window.history.replaceState(
+        {kbView: initialView, ...(initialView === 'portal' ? {kbTab: 'overview' as PortalTab} : {})} satisfies KbHistoryState,
+        '',
+        window.location.href,
+      );
+    }
+
+    const onPopState = (event: PopStateEvent) => {
+      const state = (event.state || {}) as Partial<KbHistoryState>;
+      historyDepthRef.current = Math.max(0, historyDepthRef.current - 1);
+      pendingLiveLinkRef.current = null;
+      const targetView: AppView = state.kbView || 'public';
+      if (targetView === 'portal' && !profileRef.current) {
+        setView('public');
+        return;
+      }
+      if (targetView === 'portal' && state.kbTab) {
+        setPortalTab(state.kbTab);
+      }
+      setView(targetView);
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(() => {
     void testConnection();
@@ -179,12 +270,12 @@ export default function App() {
           setAuthError('');
           setActiveSession(targetSession);
           setClassroomStageMode('video');
-          setView('classroom');
+          navigateView('classroom', {replace: true});
         } else {
           setAuthError(
             `Access locked: You have not paid for ${targetSession.subject} (${targetSession.courseTitle}). Go to Fees & MoMo to pay K100/month and unlock this subject.`,
           );
-          setView('portal');
+          navigateView('portal', {replace: true, tab: 'fees'});
         }
       }
     } catch (err) {
@@ -192,7 +283,7 @@ export default function App() {
     } finally {
       setPortalLoading(false);
     }
-  }, []);
+  }, [navigateView]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
@@ -240,13 +331,13 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     setAuthError('');
     await signInWithPopup(auth, googleProvider);
-    if (!pendingLiveLinkRef.current) setView('portal');
+    if (!pendingLiveLinkRef.current) navigateView('portal', {tab: 'overview'});
   };
 
   const handleEmailSignIn = async (email: string, password: string) => {
     setAuthError('');
     await signInWithEmail(email, password);
-    if (!pendingLiveLinkRef.current) setView('portal');
+    if (!pendingLiveLinkRef.current) navigateView('portal', {tab: 'overview'});
   };
 
   const handleResetPassword = async (email: string) => {
@@ -255,7 +346,9 @@ export default function App() {
 
   const handleSignOut = async () => {
     await signOut(auth);
-    setView('public');
+    historyDepthRef.current = 0;
+    setPortalTab('overview');
+    navigateView('public', {replace: true});
   };
 
   const handleOpenClassroom = (sess: ClassSession, stageMode: 'whiteboard' | 'video' = 'whiteboard') => {
@@ -263,13 +356,13 @@ export default function App() {
       setAuthError(
         `Access locked: You have not paid for ${sess.subject} (${sess.courseTitle}). Go to Fees & MoMo to pay K100/month and unlock this subject.`,
       );
-      setView('portal');
+      navigateView('portal', {tab: 'fees'});
       return;
     }
     setAuthError('');
     setActiveSession(sess);
     setClassroomStageMode(stageMode);
-    setView('classroom');
+    navigateView('classroom');
   };
 
   const handleClassroomAttendance = async () => {
@@ -322,9 +415,13 @@ export default function App() {
           onBack={() => {
             pendingLiveLinkRef.current = null;
             if (window.location.search) {
-              window.history.replaceState({}, '', window.location.pathname);
+              window.history.replaceState(
+                {kbView: 'classroom'} satisfies KbHistoryState,
+                '',
+                window.location.pathname,
+              );
             }
-            setView(profile ? 'portal' : 'public');
+            handleBackNavigation(profile ? 'portal' : 'public');
           }}
           onSignOut={profile ? handleSignOut : undefined}
           isAuthenticated={Boolean(profile)}
@@ -349,7 +446,7 @@ export default function App() {
           currentUserName={profile?.displayName || 'Tutor'}
           assignedSubjects={myAssignedSubjects}
           students={students}
-          onBack={() => setView(profile ? 'portal' : 'public')}
+          onBack={() => handleBackNavigation(profile ? 'portal' : 'public')}
           onSignOut={profile ? handleSignOut : undefined}
           onSaveAttempt={
             profile
@@ -402,9 +499,12 @@ export default function App() {
           publicTutors={publicTutors}
           myAssignedSubjects={myAssignedSubjects}
           myPermissions={myPermissions}
+          activeTab={portalTab}
+          onTabChange={handlePortalTabChange}
+          onBack={() => handleBackNavigation('public')}
           onRefresh={() => loadPortal(profile)}
           onOpenClassroom={handleOpenClassroom}
-          onViewPublicSite={() => setView('public')}
+          onViewPublicSite={() => navigateView('public')}
           onSignOut={handleSignOut}
         />
       ) : (
@@ -412,9 +512,9 @@ export default function App() {
           courses={publicCourses}
           publicTutors={publicTutors}
           isSignedIn={Boolean(profile)}
-          onEnterPortal={() => setView('portal')}
+          onEnterPortal={() => navigateView('portal', {tab: portalTab})}
           onOpenDemoClassroom={() => handleOpenClassroom(sessions[0] || PREVIEW_SESSION)}
-          onOpenQuizzes={() => setView('quizzes')}
+          onOpenQuizzes={() => navigateView('quizzes')}
           onSignIn={handleOpenSignIn}
           onSignOut={handleSignOut}
         />

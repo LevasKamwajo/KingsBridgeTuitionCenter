@@ -1,6 +1,7 @@
 import React, {useMemo, useState} from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Ban,
   BookOpen,
   Calendar,
@@ -182,6 +183,9 @@ interface PortalViewProps {
   publicTutors: PublicTutor[];
   myAssignedSubjects: string[];
   myPermissions: string[];
+  activeTab?: PortalTab;
+  onTabChange?: (tab: PortalTab) => void;
+  onBack?: () => void;
   onRefresh: () => Promise<void>;
   onOpenClassroom: (session: ClassSession, stageMode?: 'whiteboard' | 'video') => void;
   onViewPublicSite: () => void;
@@ -209,12 +213,24 @@ export function PortalView({
   publicTutors,
   myAssignedSubjects,
   myPermissions,
+  activeTab: controlledTab,
+  onTabChange,
+  onBack,
   onRefresh,
   onOpenClassroom,
   onViewPublicSite,
   onSignOut,
 }: PortalViewProps) {
-  const [activeTab, setActiveTab] = useState<PortalTab>('overview');
+  const [internalTab, setInternalTab] = useState<PortalTab>('overview');
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (next: PortalTab) => {
+    if (next === activeTab) return;
+    if (onTabChange) {
+      onTabChange(next);
+    } else {
+      setInternalTab(next);
+    }
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -1574,7 +1590,24 @@ export function PortalView({
       <div className="flex-1 flex flex-col min-w-0 no-print">
         <header className="sticky top-0 z-30 h-14 sm:h-16 bg-white border-b border-[#E2E5DE] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-            <span className="text-sm text-[#52605A] hidden sm:inline">KingsBridge Monze /</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (onBack) {
+                  onBack();
+                } else if (activeTab !== 'overview') {
+                  setActiveTab('overview');
+                } else {
+                  onViewPublicSite();
+                }
+              }}
+              aria-label="Go back"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#13201B] bg-[#F9F9F7] border border-[#CBD0C8] rounded-md hover:bg-[#E8F0ED] hover:border-[#0F4C3A] hover:text-[#0F4C3A] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+            <span className="text-sm text-[#52605A] hidden md:inline">KingsBridge Monze /</span>
             <h1 className="font-serif text-base sm:text-lg font-semibold text-[#13201B] truncate">{currentTabLabel}</h1>
           </div>
 
