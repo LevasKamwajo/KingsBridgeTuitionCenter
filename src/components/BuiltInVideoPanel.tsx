@@ -286,6 +286,7 @@ export function BuiltInVideoPanel({
   const [endedNotice, setEndedNotice] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const [showParticipantsBar, setShowParticipantsBar] = useState(isStaff);
+  const [localStreamVersion, setLocalStreamVersion] = useState(0);
 
   const [waitingPeers, setWaitingPeers] = useState<VideoPeerPresence[]>([]);
   const [remoteTiles, setRemoteTiles] = useState<RemoteTile[]>([]);
@@ -302,8 +303,17 @@ export function BuiltInVideoPanel({
   const retriedIceRef = useRef<Set<string>>(new Set());
   const inCallRef = useRef(false);
   const watchOnlyRef = useRef(false);
+  const audioOnlyRef = useRef(false);
+  const camOffRef = useRef(false);
+  const micMutedRef = useRef(false);
   const onStartLiveClassRef = useRef(onStartLiveClass);
   const onEndLiveClassRef = useRef(onEndLiveClass);
+
+  useEffect(() => {
+    audioOnlyRef.current = audioOnly;
+    camOffRef.current = camOff;
+    micMutedRef.current = micMuted;
+  }, [audioOnly, camOff, micMuted]);
 
   useEffect(() => {
     onStartLiveClassRef.current = onStartLiveClass;
@@ -353,6 +363,25 @@ export function BuiltInVideoPanel({
     [syncTiles],
   );
 
+  const attachOutgoingTrack = useCallback(
+    (pc: RTCPeerConnection, kind: 'audio' | 'video', track: MediaStreamTrack, stream: MediaStream) => {
+      const existingTransceiver = pc
+        .getTransceivers()
+        .find((tr) => tr.receiver?.track?.kind === kind || tr.sender?.track?.kind === kind);
+      if (existingTransceiver) {
+        void existingTransceiver.sender.replaceTrack(track);
+        if (existingTransceiver.direction === 'recvonly') {
+          existingTransceiver.direction = 'sendrecv';
+        } else if (existingTransceiver.direction === 'inactive') {
+          existingTransceiver.direction = 'sendonly';
+        }
+        return;
+      }
+      pc.addTrack(track, stream);
+    },
+    [],
+  );
+
   const attachLocalTracks = useCallback((pc: RTCPeerConnection, isOffer: boolean) => {
     const existingKinds = new Set(pc.getSenders().map((s) => s.track?.kind).filter(Boolean));
     const localStream = localStreamRef.current;
@@ -362,17 +391,22 @@ export function BuiltInVideoPanel({
       localStream.getTracks().forEach((track) => {
         if (track.kind === 'video' && activeScreenTrack) {
           if (!existingKinds.has('video')) {
-            pc.addTrack(activeScreenTrack, screenStreamRef.current || localStream);
+            attachOutgoingTrack(pc, 'video', activeScreenTrack, screenStreamRef.current || localStream);
             existingKinds.add('video');
           }
         } else if (!existingKinds.has(track.kind)) {
-          pc.addTrack(track, localStream);
+          attachOutgoingTrack(pc, track.kind === 'video' ? 'video' : 'audio', track, localStream);
           existingKinds.add(track.kind);
         }
       });
     }
     if (activeScreenTrack && !existingKinds.has('video')) {
-      pc.addTrack(activeScreenTrack, screenStreamRef.current || localStream || new MediaStream([activeScreenTrack]));
+      attachOutgoingTrack(
+        pc,
+        'video',
+        activeScreenTrack,
+        screenStreamRef.current || localStream || new MediaStream([activeScreenTrack]),
+      );
       existingKinds.add('video');
     }
     if (isOffer && pc.getTransceivers().length === 0) {
@@ -384,7 +418,7 @@ export function BuiltInVideoPanel({
         // Older browsers rely on offerToReceiveAudio/Video options below
       }
     }
-  }, []);
+  }, [attachOutgoingTrack]);
 
   const sendOfferInternal = useCallback(
     async (peerUid: string, pc: RTCPeerConnection, iceRestart = false) => {
@@ -431,22 +465,30 @@ export function BuiltInVideoPanel({
       const remoteStream = new MediaStream();
       remoteStreamsRef.current.set(peerUid, remoteStream);
 
-      pc.ontrack = (event) => {
-        const existingIds = new Set(remoteStream.getTracks().map((t) => t.id));
-        if (event.streams && event.streams[0]) {
-          event.streams[0].getTracks().forEach((t) => {
-            if (!existingIds.has(t.id)) {
-              remoteStream.addTrack(t);
-              existingIds.add(t.id);
-            }
-          });
-        }
-        if (event.track && !existingIds.has(event.track.id)) {
-          remoteStream.addTrack(event.track);
-        }
-        // Clone into a fresh MediaStream so React reliably re-binds audio/video elements
+      const publishRemoteStream = () => {
         remoteStreamsRef.current.set(peerUid, new MediaStream(remoteStream.getTracks()));
         syncTiles();
+      };
+
+      pc.ontrack = (event) => {
+        const existingIds = new Set(remoteStream.getTracks().map((t) => t.id));
+        const registerTrack = (track: MediaStreamTrack) => {
+          if (!existingIds.has(track.id)) {
+            remoteStream.addTrack(track);
+            existingIds.add(track.id);
+          }
+          track.onunmute = () => {
+            publishRemoteStream();
+          };
+        };
+        if (event.streams && event.streams[0]) {
+          event.streams[0].getTracks().forEach(registerTrack);
+        }
+        if (event.track) {
+          registerTrack(event.track);
+        }
+        // Clone into a fresh MediaStream so React reliably re-binds audio/video elements
+        publishRemoteStream();
       };
 
       const updatePeerState = (rawState: string) => {
@@ -628,10 +670,11 @@ export function BuiltInVideoPanel({
   }, [handleIncomingSignal, inCall, isAuthenticated, roomId, userId]);
 
   useEffect(() => {
-    if (localVideoRef.current && localStreamRef.current) {
+    if (localVideoRef.current && (screenStreamRef.current || localStreamRef.current)) {
       localVideoRef.current.srcObject = screenStreamRef.current || localStreamRef.current;
+      void localVideoRef.current.play().catch(() => {});
     }
-  }, [inCall, sharingScreen, camOff, audioOnly]);
+  }, [inCall, watchOnly, sharingScreen, camOff, audioOnly, localStreamVersion, remoteTiles.length]);
 
   const stopAllMediaAndPeers = useCallback(
     async (notifyLeave: boolean, markEnded = false) => {
@@ -721,16 +764,47 @@ export function BuiltInVideoPanel({
   useEffect(() => {
     if (isStaff) return;
     if ((!canSpeakByTutor || forceMutedByTutor) && inCallRef.current && !watchOnlyRef.current) {
-      localStreamRef.current?.getAudioTracks().forEach((t) => {
+      const stream = localStreamRef.current;
+      const audioTracks = stream ? stream.getAudioTracks() : [];
+      const hadActiveAudio = audioTracks.some((t) => t.readyState === 'live');
+      audioTracks.forEach((t) => {
         t.enabled = false;
         t.stop();
+        stream?.removeTrack(t);
       });
+      peersRef.current.forEach((pc) => {
+        const audioSender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+        if (audioSender) {
+          void audioSender.replaceTrack(null);
+        }
+      });
+
+      const hasLiveVideo = Boolean(stream?.getVideoTracks().some((t) => t.readyState === 'live'));
+      const hasLiveScreen = Boolean(screenStreamRef.current?.getVideoTracks().some((t) => t.readyState === 'live'));
+      if (hasLiveVideo || hasLiveScreen) {
+        // Keep the learner's camera active even while muted by the tutor
+        if (hadActiveAudio || !micMutedRef.current) {
+          setMicMuted(true);
+          setLocalStreamVersion((v) => v + 1);
+          void upsertVideoPeer(roomId, {
+            uid: userId,
+            name: userName,
+            role: userRole,
+            audioOnly: false,
+            micMuted: true,
+            camOff: camOffRef.current,
+          }).catch(() => {});
+        }
+        return;
+      }
+
       localStreamRef.current = null;
       watchOnlyRef.current = true;
       setWatchOnly(true);
       setAudioOnly(true);
       setMicMuted(true);
       setCamOff(true);
+      setLocalStreamVersion((v) => v + 1);
       void upsertVideoPeer(roomId, {
         uid: userId,
         name: userName,
@@ -787,7 +861,75 @@ export function BuiltInVideoPanel({
     }
   };
 
-  // Upgrade allowed student from muted listener → speaking with microphone (renegotiates seamlessly)
+  // Turn on camera seamlessly from watch-only or voice-only (preserves mic mute state!)
+  const handleEnableCamera = async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setErrorMsg('Camera is not supported in this browser. Open in Chrome or Safari.');
+      return;
+    }
+    setErrorMsg('');
+    try {
+      const camStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode,
+          width: {ideal: 640},
+          height: {ideal: 480},
+        },
+      });
+      const videoTrack = camStream.getVideoTracks()[0];
+      if (!videoTrack) return;
+
+      const existing = localStreamRef.current;
+      let activeStream: MediaStream;
+      if (existing) {
+        existing.getVideoTracks().forEach((old) => {
+          existing.removeTrack(old);
+          old.stop();
+        });
+        existing.addTrack(videoTrack);
+        activeStream = existing;
+      } else {
+        activeStream = new MediaStream([videoTrack]);
+        localStreamRef.current = activeStream;
+      }
+
+      const hasLiveAudio = activeStream.getAudioTracks().some((t) => t.readyState === 'live');
+      const nextMicMuted = hasLiveAudio ? micMutedRef.current : true;
+
+      watchOnlyRef.current = false;
+      setWatchOnly(false);
+      setAudioOnly(false);
+      setCamOff(false);
+      setMicMuted(nextMicMuted);
+      setLocalStreamVersion((v) => v + 1);
+
+      peersRef.current.forEach((pc) => {
+        attachOutgoingTrack(pc, 'video', videoTrack, activeStream);
+      });
+
+      await upsertVideoPeer(roomId, {
+        uid: userId,
+        name: userName,
+        role: userRole,
+        audioOnly: false,
+        micMuted: nextMicMuted,
+        camOff: false,
+      });
+      await renegotiateWithAllPeers();
+    } catch (err) {
+      const name = (err as {name?: string})?.name || '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setErrorMsg('Camera permission was blocked. Allow camera access in your browser address bar.');
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setErrorMsg('No camera found on this device.');
+      } else {
+        setErrorMsg('Could not turn on camera. Check permissions and try again.');
+      }
+    }
+  };
+
+  // Upgrade allowed student from muted listener → speaking with microphone (preserves active camera!)
   const handleEnableStudentMic = async () => {
     if (!isStaff && (!canSpeakByTutor || forceMutedByTutor)) {
       setErrorMsg('Raise your hand and wait for the tutor to allow you to speak.');
@@ -805,29 +947,43 @@ export function BuiltInVideoPanel({
       });
       const audioTrack = stream.getAudioTracks()[0];
       if (!audioTrack) return;
-      localStreamRef.current = stream;
+
+      const existing = localStreamRef.current;
+      let activeStream: MediaStream;
+      if (existing) {
+        existing.getAudioTracks().forEach((old) => {
+          existing.removeTrack(old);
+          old.stop();
+        });
+        existing.addTrack(audioTrack);
+        activeStream = existing;
+      } else {
+        activeStream = new MediaStream([audioTrack]);
+        localStreamRef.current = activeStream;
+      }
+
+      const hasLiveVideo = activeStream.getVideoTracks().some((t) => t.readyState === 'live');
+      const nextAudioOnly = !hasLiveVideo;
+      const nextCamOff = hasLiveVideo ? camOffRef.current : true;
+
       watchOnlyRef.current = false;
       setWatchOnly(false);
-      setAudioOnly(true);
-      setCamOff(true);
+      setAudioOnly(nextAudioOnly);
+      setCamOff(nextCamOff);
       setMicMuted(false);
+      setLocalStreamVersion((v) => v + 1);
 
       peersRef.current.forEach((pc) => {
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'audio');
-        if (sender) {
-          void sender.replaceTrack(audioTrack);
-        } else {
-          pc.addTrack(audioTrack, stream);
-        }
+        attachOutgoingTrack(pc, 'audio', audioTrack, activeStream);
       });
 
       await upsertVideoPeer(roomId, {
         uid: userId,
         name: userName,
         role: userRole,
-        audioOnly: true,
+        audioOnly: nextAudioOnly,
         micMuted: false,
-        camOff: true,
+        camOff: nextCamOff,
       });
       await renegotiateWithAllPeers();
     } catch {
@@ -835,8 +991,8 @@ export function BuiltInVideoPanel({
     }
   };
 
-  // Teacher Go Live OR Learner Join with Mic/Camera
-  const handleStartBroadcast = async (voiceOnly: boolean) => {
+  // Teacher Go Live OR Learner Join with Mic/Camera (startMicMuted skips mic permission so learners join quietly)
+  const handleStartBroadcast = async (voiceOnly: boolean, startMicMuted = false) => {
     setErrorMsg('');
     setEndedNotice('');
     if (!isAuthenticated) {
@@ -851,7 +1007,7 @@ export function BuiltInVideoPanel({
     setJoining(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {echoCancellation: true, noiseSuppression: true},
+        audio: startMicMuted ? false : {echoCancellation: true, noiseSuppression: true},
         video: voiceOnly
           ? false
           : {
@@ -865,7 +1021,8 @@ export function BuiltInVideoPanel({
       setWatchOnly(false);
       setAudioOnly(voiceOnly);
       setCamOff(voiceOnly);
-      setMicMuted(false);
+      setMicMuted(startMicMuted);
+      setLocalStreamVersion((v) => v + 1);
       inCallRef.current = true;
       setInCall(true);
 
@@ -874,7 +1031,7 @@ export function BuiltInVideoPanel({
         name: userName,
         role: userRole,
         audioOnly: voiceOnly,
-        micMuted: false,
+        micMuted: startMicMuted,
         camOff: voiceOnly,
       });
 
@@ -891,10 +1048,16 @@ export function BuiltInVideoPanel({
       const name = (err as {name?: string})?.name || '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setErrorMsg(
-          'Camera/mic permission was blocked. Allow Camera & Mic in your browser address bar, or tap Voice Only.',
+          startMicMuted
+            ? 'Camera permission was blocked. Allow Camera in your browser address bar, or join initially muted.'
+            : 'Camera/mic permission was blocked. Allow Camera & Mic in your browser address bar, or tap Voice Only.',
         );
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        setErrorMsg('No camera found on this device. Tap Voice Only to teach using your microphone.');
+        setErrorMsg(
+          startMicMuted
+            ? 'No camera found on this device. Tap Join Live Class (Initially Muted) instead.'
+            : 'No camera found on this device. Tap Voice Only to teach using your microphone.',
+        );
       } else {
         setErrorMsg('Could not access camera/microphone. Try Voice Only or open in Chrome/Safari.');
       }
@@ -910,7 +1073,7 @@ export function BuiltInVideoPanel({
       return;
     }
     const stream = localStreamRef.current;
-    if (!stream) {
+    if (!stream || stream.getAudioTracks().filter((t) => t.readyState === 'live').length === 0) {
       await handleEnableStudentMic();
       return;
     }
@@ -924,13 +1087,17 @@ export function BuiltInVideoPanel({
 
   const handleToggleCam = async () => {
     const stream = localStreamRef.current;
-    if (!stream || audioOnly) return;
+    const videoTracks = stream ? stream.getVideoTracks().filter((t) => t.readyState === 'live') : [];
+    if (!stream || videoTracks.length === 0) {
+      await handleEnableCamera();
+      return;
+    }
     const nextOff = !camOff;
-    stream.getVideoTracks().forEach((t) => {
+    videoTracks.forEach((t) => {
       t.enabled = !nextOff;
     });
     setCamOff(nextOff);
-    await upsertVideoPeer(roomId, {uid: userId, name: userName, role: userRole, audioOnly, micMuted, camOff: nextOff}).catch(() => {});
+    await upsertVideoPeer(roomId, {uid: userId, name: userName, role: userRole, audioOnly: false, micMuted, camOff: nextOff}).catch(() => {});
   };
 
   const handleFlipCamera = async () => {
@@ -1029,7 +1196,9 @@ export function BuiltInVideoPanel({
     });
   };
 
-  const liveBroadcasters = waitingPeers.filter((p) => isBroadcastingPeer(p));
+  const liveBroadcasters = waitingPeers
+    .filter((p) => isBroadcastingPeer(p))
+    .sort((a, b) => Number(isHostRole(b.role)) - Number(isHostRole(a.role)));
   const viewerCount = waitingPeers.filter((p) => !isBroadcastingPeer(p)).length;
   const hasLiveBroadcaster = liveBroadcasters.length > 0;
 
@@ -1043,6 +1212,9 @@ export function BuiltInVideoPanel({
     });
   }, [hasLiveBroadcaster, inCall, micMuted, onCallStateChange, speakerMuted, watchOnly]);
 
+  const hasLiveLocalAudio = Boolean(
+    localStreamRef.current?.getAudioTracks().some((t) => t.readyState === 'live'),
+  );
   // Always keep connected host/staff tiles mounted even if temporarily muted so audio never disconnects!
   const activeRemoteTiles = remoteTiles.filter((t) => t.isBroadcasting || t.isHost);
   const featuredHostTile =
@@ -1050,8 +1222,9 @@ export function BuiltInVideoPanel({
     remoteTiles.find((t) => t.isHost) ||
     remoteTiles.find((t) => t.isBroadcasting) ||
     remoteTiles[0];
+  // Learners keep the teacher on the big main stage even when the learner turns on their own camera
   const showRemoteAsMainStage = Boolean(
-    inCall && !watchOnly && audioOnly && featuredHostTile,
+    inCall && !watchOnly && featuredHostTile && (!isStaff || audioOnly),
   );
   const gridTiles = showRemoteAsMainStage
     ? activeRemoteTiles.filter((t) => t.uid !== featuredHostTile?.uid)
@@ -1232,12 +1405,22 @@ export function BuiltInVideoPanel({
                         Join With Mic (Voice Only)
                       </button>
                     </>
-                  ) : null}
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={joining}
+                      onClick={() => void handleStartBroadcast(false, true)}
+                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold border border-[#0F4C3A]/30 text-[#0F4C3A] bg-[#F9F9F7] rounded-lg hover:bg-[#E8F0ED] disabled:opacity-60 cursor-pointer"
+                    >
+                      <Video className="w-4 h-4" />
+                      Join With Camera (Mic Muted)
+                    </button>
+                  )}
                 </div>
                 <p className="text-[11px] text-[#52605A] leading-relaxed">
                   {isStaff
                     ? 'Join as a muted listener or with your mic/camera active.'
-                    : 'You join muted automatically so the lesson stays quiet. Raise your hand anytime and speak once your tutor allows.'}
+                    : 'Your mic joins muted automatically so the lesson stays quiet. You can turn your camera on anytime and speak once your tutor allows.'}
                 </p>
               </>
             ) : isStaff ? (
@@ -1299,9 +1482,18 @@ export function BuiltInVideoPanel({
                     <Eye className="w-4 h-4" />
                     {joining ? 'Joining Live Class...' : 'Join Live Class (Initially Muted)'}
                   </button>
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={() => void handleStartBroadcast(false, true)}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold border border-[#0F4C3A]/30 text-[#0F4C3A] bg-[#F9F9F7] rounded-lg hover:bg-[#E8F0ED] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Video className="w-4 h-4" />
+                    Join With Camera (Mic Muted)
+                  </button>
                 </div>
                 <p className="text-[11px] text-[#52605A] leading-relaxed">
-                  Students join muted automatically. Raise your hand or use Chat / Comments, and unmute once the tutor allows you to speak.
+                  Students join with mic muted automatically. You can turn your camera on anytime, raise your hand, and unmute once the tutor allows you to speak.
                 </p>
               </>
             )}
@@ -1374,6 +1566,14 @@ export function BuiltInVideoPanel({
             )}
             <button
               type="button"
+              onClick={() => void handleEnableCamera()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white/15 text-white hover:bg-white/25 rounded-lg cursor-pointer"
+            >
+              <Video className="w-4 h-4" />
+              Turn Cam On
+            </button>
+            <button
+              type="button"
               onClick={handleReconnect}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white/15 text-white hover:bg-white/25 rounded-lg cursor-pointer"
             >
@@ -1394,6 +1594,21 @@ export function BuiltInVideoPanel({
         /* Teacher Broadcasting View (or learner/staff speaking with mic) */
         <div className="flex-1 flex flex-col justify-between p-3 sm:p-4 gap-3">
           <div className="flex-1 flex flex-col gap-3">
+            {!isStaff && canSpeakByTutor && !forceMutedByTutor && !hasLiveLocalAudio && (
+              <div className="px-4 py-2.5 rounded-lg bg-[#0F4C3A] border border-[#6CE9A6]/40 text-white text-xs flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">
+                  Your tutor allowed you to speak! Tap Unmute to turn on your microphone.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleEnableStudentMic()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white text-[#0F4C3A] rounded-md hover:bg-[#E8F0ED] cursor-pointer"
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  Unmute to Talk
+                </button>
+              </div>
+            )}
             {showRemoteAsMainStage && featuredHostTile ? (
               <div className="relative flex-1 flex flex-col">
                 <RemoteVideoTile tile={featuredHostTile} speakerMuted={speakerMuted} isFeatured onSwitchToJitsi={onSwitchToJitsi} />
@@ -1401,12 +1616,16 @@ export function BuiltInVideoPanel({
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     <span
                       className={`w-2 h-2 rounded-full ${
-                        micMuted ? 'bg-[#FDA29B]' : 'bg-[#6CE9A6] animate-pulse'
+                        micMuted && camOff ? 'bg-[#FDA29B]' : 'bg-[#6CE9A6] animate-pulse'
                       }`}
                     />
-                    {micMuted
-                      ? 'Your mic is muted'
-                      : `You are on Mic — ${featuredHostTile.name} can hear you`}
+                    {!audioOnly && !camOff
+                      ? micMuted
+                        ? 'Your camera is ON (mic muted)'
+                        : `Your camera & mic are ON — ${featuredHostTile.name} can see and hear you`
+                      : micMuted
+                        ? 'Your mic is muted'
+                        : `You are on Mic — ${featuredHostTile.name} can hear you`}
                   </span>
                   <span className="text-[11px] text-white/60">
                     {viewerCount} watching · {activeRemoteTiles.length} live
@@ -1454,9 +1673,33 @@ export function BuiltInVideoPanel({
               </div>
             )}
 
-            {/* Everyone actively speaking or co-teaching (keeps two-way audio mounted!) */}
-            {gridTiles.length > 0 && (
+            {/* Everyone actively speaking or on camera (plus learner self-view when teacher is featured!) */}
+            {(gridTiles.length > 0 || (showRemoteAsMainStage && !audioOnly && !camOff)) && (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                {showRemoteAsMainStage && !audioOnly && !camOff && (
+                  <div className="relative bg-[#0D1713] border border-[#0F4C3A] rounded-lg overflow-hidden aspect-video flex items-center justify-center">
+                    <video
+                      ref={localVideoRef}
+                      autoPlay
+                      muted
+                      playsInline
+                      className={`w-full h-full object-contain bg-black ${facingMode === 'user' && !sharingScreen ? 'scale-x-[-1]' : ''}`}
+                    />
+                    <div className="absolute top-1.5 left-1.5">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold uppercase bg-[#0F4C3A] text-white rounded">
+                        You
+                      </span>
+                    </div>
+                    <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1">
+                      <span className="px-1.5 py-0.5 text-[10px] font-medium bg-black/65 text-white rounded truncate">
+                        {sharingScreen ? 'Your Screen' : 'Your Camera'}
+                      </span>
+                      <span className="inline-flex items-center px-1 py-0.5 rounded bg-black/65 text-white/90">
+                        {micMuted ? <MicOff className="w-3 h-3 text-[#FDA29B]" /> : <Mic className="w-3 h-3 text-[#6CE9A6]" />}
+                      </span>
+                    </div>
+                  </div>
+                )}
                 {gridTiles.map((tile) => (
                   <RemoteVideoTile key={tile.uid} tile={tile} speakerMuted={speakerMuted} onSwitchToJitsi={onSwitchToJitsi} />
                 ))}
@@ -1494,28 +1737,26 @@ export function BuiltInVideoPanel({
               {micMuted ? 'Unmute Mic' : 'Mute Mic'}
             </button>
 
-            {!audioOnly && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleCam()}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
-                    camOff ? 'bg-[#B42318] text-white' : 'bg-white/15 text-white hover:bg-white/25'
-                  }`}
-                >
-                  {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
-                  {camOff ? 'Turn Cam On' : 'Pause Cam'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleFlipCamera()}
-                  title="Switch Front/Back Camera (show notebook or board)"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white/15 text-white hover:bg-white/25 rounded-lg cursor-pointer"
-                >
-                  <SwitchCamera className="w-4 h-4" />
-                  Flip
-                </button>
-              </>
+            <button
+              type="button"
+              onClick={() => void handleToggleCam()}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
+                audioOnly || camOff ? 'bg-[#B42318] text-white' : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              {audioOnly || camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+              {audioOnly || camOff ? 'Turn Cam On' : 'Pause Cam'}
+            </button>
+            {!audioOnly && !camOff && !sharingScreen && (
+              <button
+                type="button"
+                onClick={() => void handleFlipCamera()}
+                title="Switch Front/Back Camera (show notebook or board)"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white/15 text-white hover:bg-white/25 rounded-lg cursor-pointer"
+              >
+                <SwitchCamera className="w-4 h-4" />
+                Flip
+              </button>
             )}
 
             <button
