@@ -1086,37 +1086,60 @@ export function LiveClassroomView({
 
               {/* Whiteboard Toolbar */}
               {canWriteBoard ? (
-                <div className="bg-white border-b border-[#E2E5DE] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-1 overflow-x-auto">
-                    {(
-                      [
-                        {id: 'pen', label: 'Pen', Icon: PenTool},
-                        {id: 'highlighter', label: 'Highlight', Icon: Highlighter},
-                        {id: 'line', label: 'Line', Icon: Minus},
-                        {id: 'rect', label: 'Rect', Icon: Square},
-                        {id: 'circle', label: 'Circle', Icon: Circle},
-                        {id: 'text', label: 'Text', Icon: Type},
-                        {id: 'eraser', label: 'Erase', Icon: Eraser},
-                      ] as const
-                    ).map(({id, label, Icon}) => (
-                      <button
-                        key={id}
-                        type="button"
-                        title={label}
-                        onClick={() => setTool(id)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                          tool === id
-                            ? 'bg-[#0F4C3A] text-white'
-                            : 'text-[#52605A] hover:bg-[#F1F2EE] hover:text-[#13201B]'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                        <span className="hidden xl:inline">{label}</span>
-                      </button>
-                    ))}
+                <div className="bg-white border-b border-[#E2E5DE] px-3 sm:px-4 py-2 space-y-2">
+                  {/* Prominent top action row so Add PDF is always visible on mobile phones */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+                      {(
+                        [
+                          {id: 'pen', label: 'Pen', Icon: PenTool},
+                          {id: 'highlighter', label: 'Highlight', Icon: Highlighter},
+                          {id: 'line', label: 'Line', Icon: Minus},
+                          {id: 'rect', label: 'Rect', Icon: Square},
+                          {id: 'circle', label: 'Circle', Icon: Circle},
+                          {id: 'text', label: 'Text', Icon: Type},
+                          {id: 'eraser', label: 'Erase', Icon: Eraser},
+                        ] as const
+                      ).map(({id, label, Icon}) => (
+                        <button
+                          key={id}
+                          type="button"
+                          title={label}
+                          onClick={() => setTool(id)}
+                          className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            tool === id
+                              ? 'bg-[#0F4C3A] text-white'
+                              : 'text-[#52605A] hover:bg-[#F1F2EE] hover:text-[#13201B]'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span className="hidden xl:inline">{label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <label
+                      htmlFor={`kb-pdf-upload-${roomId}`}
+                      title="Display a PDF textbook or past paper on the whiteboard"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        pdfBusy ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>{pdfBusy ? 'Loading...' : boardPage ? 'Change PDF' : 'Add PDF'}</span>
+                      <input
+                        id={`kb-pdf-upload-${roomId}`}
+                        ref={pdfInputRef}
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        onChange={handleOpenPdfFile}
+                        disabled={pdfBusy}
+                        className="sr-only"
+                      />
+                    </label>
                   </div>
 
-                  <div className="flex items-center gap-3 flex-wrap">
+                  <div className="flex items-center justify-between gap-2 sm:gap-3 flex-wrap pt-1 border-t border-[#F1F2EE]">
                     <div className="flex items-center gap-1.5">
                       {COLORS.map((hex) => (
                         <button
@@ -1154,24 +1177,6 @@ export function LiveClassroomView({
                       <option value="grid">Graph Grid</option>
                       <option value="chalkboard">Chalkboard</option>
                     </select>
-
-                    <input
-                      ref={pdfInputRef}
-                      type="file"
-                      accept="application/pdf,.pdf"
-                      onChange={handleOpenPdfFile}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      disabled={pdfBusy}
-                      onClick={() => pdfInputRef.current?.click()}
-                      title="Display a PDF textbook or past paper on the whiteboard"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-[#E8F0ED] text-[#0F4C3A] border border-[#0F4C3A]/30 rounded hover:bg-[#D5E6DF] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                      <span>{pdfBusy ? 'Loading...' : boardPage ? 'Change PDF' : 'PDF Book'}</span>
-                    </button>
 
                     <div className="flex items-center gap-1">
                       <button
@@ -1313,13 +1318,12 @@ export function LiveClassroomView({
                     {canWriteBoard && (
                       <>
                         {!localPdfMeta && (
-                          <button
-                            type="button"
-                            onClick={() => pdfInputRef.current?.click()}
+                          <label
+                            htmlFor={`kb-pdf-upload-${roomId}`}
                             className="px-2 py-1 text-[11px] font-semibold bg-white border border-[#0F4C3A]/35 text-[#0F4C3A] rounded hover:bg-[#E8F0ED] cursor-pointer whitespace-nowrap"
                           >
                             Re-open File to Flip
-                          </button>
+                          </label>
                         )}
                         <button
                           type="button"
