@@ -18,6 +18,7 @@ import {
   Mic,
   MicOff,
   Minus,
+  Move,
   PenTool,
   RefreshCw,
   Send,
@@ -184,12 +185,16 @@ export function LiveClassroomView({
   const [pdfZoom, setPdfZoom] = useState(1);
   const [pdfPageInput, setPdfPageInput] = useState('1');
   const [localPdfMeta, setLocalPdfMeta] = useState<{title: string; totalPages: number} | null>(null);
+  const [boardInteraction, setBoardInteraction] = useState<'draw' | 'scroll'>('draw');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pdfScrollRef = useRef<HTMLDivElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const localPdfDocRef = useRef<LoadedPdfDocument | null>(null);
   const isDrawingRef = useRef(false);
   const activeStrokeRef = useRef<WhiteboardStroke | null>(null);
+  const activeTouchPointersRef = useRef<Map<number, {x: number; y: number}>>(new Map());
+  const lastTwoFingerCenterRef = useRef<{x: number; y: number} | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const commentsEndRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
@@ -350,12 +355,34 @@ export function LiveClassroomView({
       }
 
       if ((s.tool === 'pen' || s.tool === 'highlighter' || s.tool === 'eraser') && s.points && s.points.length > 0) {
-        ctx.beginPath();
-        ctx.moveTo(s.points[0].x * w, s.points[0].y * h);
-        for (let i = 1; i < s.points.length; i += 1) {
-          ctx.lineTo(s.points[i].x * w, s.points[i].y * h);
+        if (s.points.length === 1) {
+          const px = s.points[0].x * w;
+          const py = s.points[0].y * h;
+          const radius =
+            s.tool === 'eraser'
+              ? (s.width * 4) / 2
+              : s.tool === 'highlighter'
+                ? (s.width * 5) / 2
+                : Math.max(1.5, s.width / 2);
+          ctx.beginPath();
+          ctx.arc(px, py, radius, 0, Math.PI * 2);
+          ctx.fillStyle =
+            s.tool === 'eraser'
+              ? boardPage
+                ? 'rgba(0,0,0,1)'
+                : boardTheme === 'chalkboard'
+                  ? '#192A24'
+                  : '#FFFFFF'
+              : s.color;
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(s.points[0].x * w, s.points[0].y * h);
+          for (let i = 1; i < s.points.length; i += 1) {
+            ctx.lineTo(s.points[i].x * w, s.points[i].y * h);
+          }
+          ctx.stroke();
         }
-        ctx.stroke();
       } else if (s.tool === 'line' && s.startX !== undefined && s.startY !== undefined && s.endX !== undefined && s.endY !== undefined) {
         ctx.beginPath();
         ctx.moveTo(s.startX * w, s.startY * h);
@@ -468,8 +495,30 @@ export function LiveClassroomView({
     }
   };
 
+  const getTwoFingerCenter = () => {
+    const pts = Array.from(activeTouchPointersRef.current.values());
+    if (pts.length < 2) return null;
+    return {
+      x: (pts[0].x + pts[1].x) / 2,
+      y: (pts[0].y + pts[1].y) / 2,
+    };
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!canWriteBoard) return;
+    if (!canWriteBoard || boardInteraction !== 'draw') return;
+
+    if (e.pointerType === 'touch') {
+      activeTouchPointersRef.current.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      if (activeTouchPointersRef.current.size >= 2) {
+        // Cancel any stray single-finger stroke when the user places a second finger to scroll
+        isDrawingRef.current = false;
+        activeStrokeRef.current = null;
+        renderCanvas();
+        lastTwoFingerCenterRef.current = getTwoFingerCenter();
+        return;
+      }
+    }
+
     const pt = getNormalizedPoint(e);
 
     if (tool === 'text') {
@@ -477,7 +526,11 @@ export function LiveClassroomView({
       return;
     }
 
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors on browsers/WebViews that restrict capture for touch
+    }
     isDrawingRef.current = true;
     activeStrokeRef.current = {
       id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -496,7 +549,36 @@ export function LiveClassroomView({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!canWriteBoard || !isDrawingRef.current || !activeStrokeRef.current) return;
+    if (!canWriteBoard || boardInteraction !== 'draw') return;
+
+    if (e.pointerType === 'touch' && activeTouchPointersRef.current.has(e.pointerId)) {
+      activeTouchPointersRef.current.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      if (activeTouchPointersRef.current.size >= 2) {
+        const nextCenter = getTwoFingerCenter();
+        const prevCenter = lastTwoFingerCenterRef.current;
+        if (nextCenter && prevCenter) {
+          const dx = prevCenter.x - nextCenter.x;
+          const dy = prevCenter.y - nextCenter.y;
+          const scroller = pdfScrollRef.current;
+          if (scroller) {
+            const beforeTop = scroller.scrollTop;
+            scroller.scrollLeft += dx;
+            scroller.scrollTop += dy;
+            const consumedY = scroller.scrollTop - beforeTop;
+            const remainingY = dy - consumedY;
+            if (Math.abs(remainingY) > 0.5) {
+              window.scrollBy(0, remainingY);
+            }
+          } else if (Math.abs(dy) > 0.5) {
+            window.scrollBy(0, dy);
+          }
+        }
+        lastTwoFingerCenterRef.current = nextCenter;
+        return;
+      }
+    }
+
+    if (!isDrawingRef.current || !activeStrokeRef.current) return;
     const pt = getNormalizedPoint(e);
     const s = activeStrokeRef.current;
     if (s.points) {
@@ -508,12 +590,32 @@ export function LiveClassroomView({
     renderCanvas(s);
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e?.pointerType === 'touch') {
+      activeTouchPointersRef.current.delete(e.pointerId);
+      if (activeTouchPointersRef.current.size < 2) {
+        lastTwoFingerCenterRef.current = null;
+      }
+    }
     if (!canWriteBoard || !isDrawingRef.current || !activeStrokeRef.current) return;
     const finished = activeStrokeRef.current;
     isDrawingRef.current = false;
     activeStrokeRef.current = null;
     emitStroke(finished);
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch') {
+      activeTouchPointersRef.current.delete(e.pointerId);
+      if (activeTouchPointersRef.current.size < 2) {
+        lastTwoFingerCenterRef.current = null;
+      }
+    }
+    if (isDrawingRef.current) {
+      isDrawingRef.current = false;
+      activeStrokeRef.current = null;
+      renderCanvas();
+    }
   };
 
   const handleUndo = () => {
@@ -1090,6 +1192,19 @@ export function LiveClassroomView({
                   {/* Prominent top action row so Add PDF is always visible on mobile phones */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+                      <button
+                        type="button"
+                        title="Scroll / Move page"
+                        onClick={() => setBoardInteraction('scroll')}
+                        className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          boardInteraction === 'scroll'
+                            ? 'bg-[#0F4C3A] text-white'
+                            : 'text-[#52605A] hover:bg-[#F1F2EE] hover:text-[#13201B]'
+                        }`}
+                      >
+                        <Move className="w-3.5 h-3.5" />
+                        <span>Scroll</span>
+                      </button>
                       {(
                         [
                           {id: 'pen', label: 'Pen', Icon: PenTool},
@@ -1105,9 +1220,12 @@ export function LiveClassroomView({
                           key={id}
                           type="button"
                           title={label}
-                          onClick={() => setTool(id)}
+                          onClick={() => {
+                            setTool(id);
+                            setBoardInteraction('draw');
+                          }}
                           className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                            tool === id
+                            boardInteraction === 'draw' && tool === id
                               ? 'bg-[#0F4C3A] text-white'
                               : 'text-[#52605A] hover:bg-[#F1F2EE] hover:text-[#13201B]'
                           }`}
@@ -1293,6 +1411,35 @@ export function LiveClassroomView({
                       </div>
                     )}
 
+                    {canWriteBoard && (
+                      <div className="inline-flex items-center p-0.5 bg-white border border-[#CBD0C8] rounded">
+                        <button
+                          type="button"
+                          onClick={() => setBoardInteraction('draw')}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                            boardInteraction === 'draw'
+                              ? 'bg-[#0F4C3A] text-white'
+                              : 'text-[#52605A] hover:text-[#13201B]'
+                          }`}
+                        >
+                          <PenTool className="w-3 h-3" />
+                          Draw
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBoardInteraction('scroll')}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                            boardInteraction === 'scroll'
+                              ? 'bg-[#0F4C3A] text-white'
+                              : 'text-[#52605A] hover:text-[#13201B]'
+                          }`}
+                        >
+                          <Move className="w-3 h-3" />
+                          Scroll
+                        </button>
+                      </div>
+                    )}
+
                     <div className="flex items-center gap-0.5 bg-white border border-[#CBD0C8] rounded px-1 py-0.5">
                       <button
                         type="button"
@@ -1348,11 +1495,24 @@ export function LiveClassroomView({
                 </div>
               )}
 
+              {boardPage && canWriteBoard && (
+                <div className="sm:hidden px-3 py-1 bg-[#F9F9F7] border-b border-[#E2E5DE] text-[11px] text-[#52605A]">
+                  {boardInteraction === 'scroll'
+                    ? 'Scroll mode: drag with 1 finger to move around the PDF. Tap Draw to write.'
+                    : 'Draw mode: 1 finger writes on the PDF · 2 fingers scroll the PDF.'}
+                </div>
+              )}
+
               {/* Interactive Canvas Surface */}
               {boardPage ? (
-                <div className="relative flex-1 min-h-[420px] max-h-[calc(100vh-12rem)] overflow-auto bg-[#E8EBE6] p-2 sm:p-4 flex justify-center items-start select-none">
+                <div
+                  ref={pdfScrollRef}
+                  className={`relative flex-1 min-h-[380px] max-h-[70vh] sm:max-h-[calc(100vh-12rem)] overflow-auto bg-[#E8EBE6] p-2 sm:p-4 select-none touch-auto ${
+                    canWriteBoard && boardInteraction === 'scroll' ? 'cursor-grab active:cursor-grabbing' : ''
+                  }`}
+                >
                   <div
-                    className="relative bg-white shadow-sm border border-[#CBD0C8] shrink-0"
+                    className="relative mx-auto bg-white shadow-sm border border-[#CBD0C8]"
                     style={{
                       width: `${Math.min(1800, Math.round(780 * pdfZoom))}px`,
                       maxWidth: pdfZoom <= 1 ? '100%' : 'none',
@@ -1370,9 +1530,12 @@ export function LiveClassroomView({
                       onPointerDown={handlePointerDown}
                       onPointerMove={handlePointerMove}
                       onPointerUp={handlePointerUp}
+                      onPointerCancel={handlePointerCancel}
                       onPointerLeave={handlePointerUp}
-                      className={`absolute inset-0 w-full h-full block touch-none ${
-                        canWriteBoard ? 'cursor-crosshair' : 'pointer-events-none cursor-default'
+                      className={`absolute inset-0 w-full h-full block ${
+                        canWriteBoard && boardInteraction === 'draw'
+                          ? 'touch-none cursor-crosshair'
+                          : 'pointer-events-none cursor-default'
                       }`}
                     />
                     {canWriteBoard && textDraft && (
@@ -1435,9 +1598,12 @@ export function LiveClassroomView({
                     onPointerDown={handlePointerDown}
                     onPointerMove={handlePointerMove}
                     onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerCancel}
                     onPointerLeave={handlePointerUp}
-                    className={`w-full h-full block touch-none ${
-                      canWriteBoard ? 'cursor-crosshair' : 'pointer-events-none cursor-default'
+                    className={`w-full h-full block ${
+                      canWriteBoard && boardInteraction === 'draw'
+                        ? 'touch-none cursor-crosshair'
+                        : 'pointer-events-none cursor-default'
                     }`}
                   />
                   {canWriteBoard && textDraft && (
