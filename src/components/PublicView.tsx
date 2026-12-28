@@ -565,7 +565,7 @@ export function PublicView({
                   <p className="text-xs font-medium text-[#0F4C3A]">Founder &amp; Faculty · Monze, Zambia</p>
                   <h2 className="font-serif text-3xl lg:text-4xl font-semibold tracking-tight text-[#13201B]">
                     {combinedTutors.length === 1
-                      ? 'Meet the Founder & Lead Tutor'
+                      ? 'Meet the Founder & Leader Tutor'
                       : `Led by Founder ${CENTER_CONTACT.founderFullName}`}
                   </h2>
                 </div>

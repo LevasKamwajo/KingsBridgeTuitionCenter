@@ -40,10 +40,11 @@ export interface WebRtcSignalDoc {
 // credentials with a dedicated Metered or Cloudflare TURN account.
 export const ICE_SERVERS: RTCConfiguration = {
   iceCandidatePoolSize: 2,
+  iceTransportPolicy: 'all',
   iceServers: [
     {urls: 'stun:stun.l.google.com:19302'},
     {urls: 'stun:stun1.l.google.com:19302'},
-    {urls: 'stun:stun2.l.google.com:19302'},
+    {urls: 'stun:stun.cloudflare.com:3478'},
     {urls: 'stun:openrelay.metered.ca:80'},
     {
       urls: 'turn:openrelay.metered.ca:80',
@@ -202,23 +203,43 @@ export async function deleteWebRtcSignal(rawRoomId: string, signalId: string): P
   }
 }
 
-export function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 4500): Promise<void> {
+export function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 3500): Promise<void> {
   if (pc.iceGatheringState === 'complete') {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
     let settled = false;
+    let hasSrflxOrRelay = false;
+    let graceTimer: number | null = null;
     const finish = () => {
       if (settled) return;
       settled = true;
       pc.removeEventListener('icegatheringstatechange', onState);
+      pc.removeEventListener('icecandidate', onCandidate);
       window.clearTimeout(timer);
+      if (graceTimer !== null) window.clearTimeout(graceTimer);
       resolve();
     };
     const onState = () => {
       if (pc.iceGatheringState === 'complete') finish();
     };
+    const onCandidate = (event: RTCPeerConnectionIceEvent) => {
+      if (!event.candidate) {
+        finish();
+        return;
+      }
+      const candStr = event.candidate.candidate || '';
+      if (candStr.includes(' typ relay ')) {
+        // Relay candidate gathered — short grace to include backup relay then proceed immediately
+        if (graceTimer !== null) window.clearTimeout(graceTimer);
+        graceTimer = window.setTimeout(finish, 350);
+      } else if (!hasSrflxOrRelay && candStr.includes(' typ srflx ')) {
+        hasSrflxOrRelay = true;
+        graceTimer = window.setTimeout(finish, 1800);
+      }
+    };
     const timer = window.setTimeout(finish, timeoutMs);
     pc.addEventListener('icegatheringstatechange', onState);
+    pc.addEventListener('icecandidate', onCandidate);
   });
 }

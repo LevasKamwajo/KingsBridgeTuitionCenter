@@ -334,9 +334,25 @@
         "color": {"type": "string", "maxLength": 24},
         "handRaised": {"type": "boolean"},
         "isTyping": {"type": "boolean"},
+        "canSpeak": {"type": "boolean"},
+        "forceMuted": {"type": "boolean"},
+        "removed": {"type": "boolean"},
         "updatedAt": {"type": "string", "format": "date-time"}
       },
       "required": ["uid", "name", "role", "color", "handRaised", "updatedAt"]
+    },
+    "RoomComment": {
+      "title": "RoomComment",
+      "description": "Shared student and tutor comment posted inside a subject classroom.",
+      "type": "object",
+      "properties": {
+        "authorId": {"type": "string", "maxLength": 128},
+        "authorName": {"type": "string", "minLength": 1, "maxLength": 80},
+        "authorRole": {"type": "string", "minLength": 1, "maxLength": 40},
+        "text": {"type": "string", "minLength": 1, "maxLength": 800},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["authorId", "authorName", "authorRole", "text", "createdAt"]
     },
     "VideoPeer": {
       "title": "VideoPeer",
@@ -441,6 +457,10 @@
     "/classRooms/{roomId}/messages/{messageId}": {
       "schema": {"$ref": "#/entities/RoomMessage"},
       "description": "Real-time classroom chat messages."
+    },
+    "/classRooms/{roomId}/comments/{commentId}": {
+      "schema": {"$ref": "#/entities/RoomComment"},
+      "description": "Shared classroom comments section visible to tutors and students."
     },
     "/classRooms/{roomId}/participants/{participantUid}": {
       "schema": {"$ref": "#/entities/RoomParticipant"},

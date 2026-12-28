@@ -11,6 +11,9 @@ import {
   Highlighter,
   LogOut,
   MessageSquare,
+  MessageSquarePlus,
+  Mic,
+  MicOff,
   Minus,
   PenTool,
   RefreshCw,
@@ -19,6 +22,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  UserX,
   Users,
   Video,
   FileText,
@@ -29,16 +33,23 @@ import {BuiltInVideoPanel, type VideoCallState} from './BuiltInVideoPanel';
 import type {ClassSession, ResourceItem} from '../types';
 import {
   clearClassroomStrokes,
+  deleteClassroomComment,
   deleteClassroomStroke,
+  postClassroomComment,
   removeClassroomParticipant,
+  removeParticipantFromClass,
   sanitizeClassroomId,
   saveClassroomStroke,
   saveRoomTheme,
   sendClassroomMessage,
   setClassroomTyping,
+  setParticipantCanSpeak,
+  setParticipantForceMuted,
   subscribeToClassroom,
+  subscribeToClassroomComments,
   upsertClassroomParticipant,
   type BoardTheme,
+  type ClassroomComment,
   type ClassroomMessage as ChatMessage,
   type ClassroomParticipant as Participant,
   type ClassroomStroke as WhiteboardStroke,
@@ -115,7 +126,7 @@ export function LiveClassroomView({
   initialStageMode = 'whiteboard',
 }: LiveClassroomViewProps) {
   const [stageMode, setStageMode] = useState<'whiteboard' | 'video'>(initialStageMode);
-  const [sideTab, setSideTab] = useState<'chat' | 'people' | 'resources'>('chat');
+  const [sideTab, setSideTab] = useState<'chat' | 'comments' | 'people' | 'resources'>('chat');
   const [videoEngine, setVideoEngine] = useState<'builtin' | 'jitsi'>('builtin');
   const [videoServer, setVideoServer] = useState<VideoServerId>('guifi');
   const [videoFrameKey, setVideoFrameKey] = useState(0);
@@ -135,10 +146,16 @@ export function LiveClassroomView({
   const [boardTheme, setBoardTheme] = useState<BoardTheme>('whiteboard');
   const [strokes, setStrokes] = useState<WhiteboardStroke[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [comments, setComments] = useState<ClassroomComment[]>([]);
+  const [commentInput, setCommentInput] = useState('');
+  const [commentSending, setCommentSending] = useState(false);
+  const [commentError, setCommentError] = useState('');
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatSending, setChatSending] = useState(false);
   const [chatError, setChatError] = useState('');
+  const [moderationBusyUid, setModerationBusyUid] = useState<string | null>(null);
+  const [moderationError, setModerationError] = useState('');
   const [connected, setConnected] = useState(false);
   const [syncError, setSyncError] = useState('');
   const [handRaised, setHandRaised] = useState(false);
@@ -150,6 +167,7 @@ export function LiveClassroomView({
   const isDrawingRef = useRef(false);
   const activeStrokeRef = useRef<WhiteboardStroke | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const commentsEndRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef<number>(0);
   const isTypingSentRef = useRef<boolean>(false);
@@ -227,7 +245,17 @@ export function LiveClassroomView({
       role: userRole,
       color: myColor,
       handRaised: false,
+      ...(isStaff ? {canSpeak: true} : {}),
     }).catch((err) => console.error('Could not join roster:', err));
+
+    const unsubComments = subscribeToClassroomComments(
+      roomId,
+      (list) => {
+        setComments(list);
+        setCommentError('');
+      },
+      (message) => setCommentError(message),
+    );
 
     return () => {
       if (typingTimerRef.current !== null) {
@@ -236,9 +264,10 @@ export function LiveClassroomView({
       }
       isTypingSentRef.current = false;
       unsub();
+      unsubComments();
       void removeClassroomParticipant(roomId, userId);
     };
-  }, [isAuthenticated, roomId, userId, userName, userRole, myColor]);
+  }, [isAuthenticated, isStaff, roomId, userId, userName, userRole, myColor]);
 
   const anyOtherTyping = participants.some((p) => p.userId !== userId && p.isTyping);
   useEffect(() => {
@@ -248,8 +277,12 @@ export function LiveClassroomView({
   }, [anyOtherTyping]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({behavior: 'smooth'});
-  }, [messages.length, sideTab]);
+    if (sideTab === 'chat') {
+      chatEndRef.current?.scrollIntoView({behavior: 'smooth'});
+    } else if (sideTab === 'comments') {
+      commentsEndRef.current?.scrollIntoView({behavior: 'smooth'});
+    }
+  }, [messages.length, comments.length, sideTab]);
 
   const drawStrokeOnCtx = useCallback(
     (ctx: CanvasRenderingContext2D, s: WhiteboardStroke, w: number, h: number) => {
@@ -575,6 +608,105 @@ export function LiveClassroomView({
     }
   };
 
+  const meParticipant = participants.find((p) => p.userId === userId);
+  const canSpeakByTutor = isStaff || Boolean(meParticipant?.canSpeak);
+  const forceMutedByTutor = !isStaff && Boolean(meParticipant?.forceMuted);
+  const removedByTutor = !isStaff && Boolean(meParticipant?.removed);
+
+  const isStaffRoleLabel = (role: string) => {
+    const lower = (role || '').toLowerCase();
+    return (
+      lower.includes('director') ||
+      lower.includes('admin') ||
+      lower.includes('tutor') ||
+      lower.includes('developer') ||
+      lower.includes('head of') ||
+      lower.includes('teacher')
+    );
+  };
+
+  const handleAllowSpeak = (targetUid: string, allow: boolean) => {
+    if (!isStaff || !isAuthenticated || !targetUid) return;
+    setModerationBusyUid(targetUid);
+    setModerationError('');
+    void setParticipantCanSpeak(roomId, targetUid, allow)
+      .catch((err) => {
+        console.error('Could not update speaking permission:', err);
+        setModerationError('Could not update speaking permission. Please try again.');
+      })
+      .finally(() => setModerationBusyUid(null));
+  };
+
+  const handleMuteParticipant = (targetUid: string) => {
+    if (!isStaff || !isAuthenticated || !targetUid) return;
+    setModerationBusyUid(targetUid);
+    setModerationError('');
+    void setParticipantForceMuted(roomId, targetUid, true)
+      .catch((err) => {
+        console.error('Could not mute participant:', err);
+        setModerationError('Could not mute participant. Please try again.');
+      })
+      .finally(() => setModerationBusyUid(null));
+  };
+
+  const handleRemoveParticipant = (targetUid: string) => {
+    if (!isStaff || !isAuthenticated || !targetUid) return;
+    setModerationBusyUid(targetUid);
+    setModerationError('');
+    void removeParticipantFromClass(roomId, targetUid)
+      .catch((err) => {
+        console.error('Could not remove participant:', err);
+        setModerationError('Could not remove participant. Please try again.');
+      })
+      .finally(() => setModerationBusyUid(null));
+  };
+
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = commentInput.trim();
+    if (!trimmed || commentSending || !isAuthenticated) return;
+    setCommentError('');
+    setCommentSending(true);
+    const id = `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optimistic: ClassroomComment = {
+      id,
+      authorId: userId,
+      authorName: userName,
+      authorRole: userRole,
+      text: trimmed.slice(0, 800),
+      timestamp: Date.now(),
+    };
+    setComments((prev) => [...prev, optimistic]);
+    setCommentInput('');
+    try {
+      await postClassroomComment(roomId, {
+        id,
+        authorId: userId,
+        authorName: userName,
+        authorRole: userRole,
+        text: trimmed,
+      });
+    } catch (err) {
+      console.error('Could not post comment:', err);
+      setComments((prev) => prev.filter((c) => c.id !== id));
+      setCommentInput(trimmed);
+      setCommentError('Comment could not be posted. Check your connection and try again.');
+    } finally {
+      setCommentSending(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!isAuthenticated) return;
+    setCommentError('');
+    try {
+      await deleteClassroomComment(roomId, commentId);
+    } catch (err) {
+      console.error('Could not delete comment:', err);
+      setCommentError('Could not remove comment. Please try again.');
+    }
+  };
+
   const nowForTyping = typingTick >= 0 ? Date.now() : Date.now();
   const activeTypers = participants.filter(
     (p) => p.userId !== userId && p.isTyping && nowForTyping - p.joinedAt < 12000,
@@ -683,14 +815,15 @@ export function LiveClassroomView({
           <button
             type="button"
             onClick={handleToggleHand}
-            className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            aria-label={handRaised ? 'Lower hand' : 'Raise hand'}
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               handRaised
                 ? 'bg-[#FDF4E3] border-[#9C7125] text-[#7A5616]'
                 : 'bg-white border-[#E2E5DE] text-[#52605A] hover:text-[#13201B]'
             }`}
           >
-            <Hand className="w-3.5 h-3.5" />
-            {handRaised ? 'Hand Raised' : 'Raise Hand'}
+            <Hand className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">{handRaised ? 'Hand Raised' : 'Raise Hand'}</span>
           </button>
 
           {isAuthenticated && onLogAttendance && (
@@ -876,7 +1009,7 @@ export function LiveClassroomView({
               ) : (
                 <div className="bg-white border-b border-[#E2E5DE] px-4 py-2 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[#52605A]">
-                    View Only — Only your tutor can write on the whiteboard. Use Chat or Raise Hand to ask a question.
+                    View Only — Only your tutor can write on the whiteboard. Use Chat, Comments, or Raise Hand to participate.
                   </span>
                   <button
                     type="button"
@@ -973,6 +1106,15 @@ export function LiveClassroomView({
                     onStartLiveClass={onStartLiveClass}
                     onEndLiveClass={onEndLiveClass}
                     onSignIn={onSignIn}
+                    handRaised={handRaised}
+                    onToggleHand={handleToggleHand}
+                    canSpeakByTutor={canSpeakByTutor}
+                    forceMutedByTutor={forceMutedByTutor}
+                    removedByTutor={removedByTutor}
+                    moderationParticipants={participants}
+                    onAllowSpeak={handleAllowSpeak}
+                    onMuteParticipant={handleMuteParticipant}
+                    onRemoveParticipant={handleRemoveParticipant}
                   />
                 ) : (
                 <div className="flex-1 flex flex-col">
@@ -1130,38 +1272,48 @@ export function LiveClassroomView({
           </div>
         </section>
 
-        {/* Right Side Deck: Chat / People / Resources */}
+        {/* Right Side Deck: Chat / Comments / People / Notes */}
         <aside className="lg:col-span-4 xl:col-span-3 bg-white flex flex-col max-h-[600px] lg:max-h-[calc(100vh-3.5rem)]">
-          <div className="grid grid-cols-3 border-b border-[#E2E5DE] text-xs font-medium">
+          <div className="grid grid-cols-4 border-b border-[#E2E5DE] text-[11px] font-medium">
             <button
               type="button"
               onClick={() => setSideTab('chat')}
-              className={`py-3 flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+              className={`py-3 flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer ${
                 sideTab === 'chat' ? 'border-[#0F4C3A] text-[#13201B]' : 'border-transparent text-[#52605A]'
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" />
-              Chat
+              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSideTab('comments')}
+              className={`py-3 flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer ${
+                sideTab === 'comments' ? 'border-[#0F4C3A] text-[#13201B]' : 'border-transparent text-[#52605A]'
+              }`}
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+              <span>Comments</span>
             </button>
             <button
               type="button"
               onClick={() => setSideTab('people')}
-              className={`py-3 flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+              className={`py-3 flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer ${
                 sideTab === 'people' ? 'border-[#0F4C3A] text-[#13201B]' : 'border-transparent text-[#52605A]'
               }`}
             >
-              <Users className="w-3.5 h-3.5" />
-              People ({participants.length})
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span>({participants.filter((p) => !p.removed).length})</span>
             </button>
             <button
               type="button"
               onClick={() => setSideTab('resources')}
-              className={`py-3 flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+              className={`py-3 flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer ${
                 sideTab === 'resources' ? 'border-[#0F4C3A] text-[#13201B]' : 'border-transparent text-[#52605A]'
               }`}
             >
-              <FileText className="w-3.5 h-3.5" />
-              Notes
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span>Notes</span>
             </button>
           </div>
 
@@ -1232,24 +1384,165 @@ export function LiveClassroomView({
             </>
           )}
 
+          {sideTab === 'comments' && (
+            <>
+              <div className="px-3 py-2 bg-[#F9F9F7] border-b border-[#E2E5DE] text-[11px] text-[#52605A]">
+                {isAuthenticated
+                  ? 'Shared lesson comments — both tutors and students can post and read comments here.'
+                  : 'Sign in through the portal to post and read shared lesson comments.'}
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                {comments.length === 0 ? (
+                  <p className="text-sm text-[#52605A] py-4">
+                    No comments yet. Post a comment, question, or reflection about this lesson below.
+                  </p>
+                ) : (
+                  comments.map((c) => {
+                    const canDelete = isAuthenticated && (isStaff || c.authorId === userId);
+                    return (
+                      <div key={c.id} className="rounded-md border border-[#E2E5DE] bg-[#F9F9F7] p-3 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2 text-[11px] text-[#52605A]">
+                          <div className="min-w-0">
+                            <span className="font-semibold text-[#13201B]">{c.authorName}</span>{' '}
+                            <span className="text-[#52605A]">· {c.authorRole}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono tabular-nums">
+                              {new Date(c.timestamp).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}
+                            </span>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteComment(c.id)}
+                                title="Delete comment"
+                                aria-label="Delete comment"
+                                className="p-0.5 text-[#52605A] hover:text-[#B42318] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-sm text-[#13201B] leading-relaxed whitespace-pre-wrap break-words">
+                          {c.text}
+                        </p>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={commentsEndRef} />
+              </div>
+              {commentError && (
+                <div className="px-3 py-2 bg-[#FEF3F2] border-t border-[#B42318]/25 text-[11px] text-[#B42318]">
+                  {commentError}
+                </div>
+              )}
+              <form onSubmit={handlePostComment} className="p-3 border-t border-[#E2E5DE] space-y-2">
+                <textarea
+                  rows={2}
+                  maxLength={800}
+                  value={commentInput}
+                  onChange={(e) => setCommentInput(e.target.value)}
+                  disabled={!isAuthenticated || commentSending}
+                  placeholder={isAuthenticated ? 'Write a comment for your tutor and classmates...' : 'Sign in to post a comment'}
+                  className="w-full px-3 py-2 text-sm border border-[#E2E5DE] rounded-md focus:outline-none focus:border-[#0F4C3A] disabled:opacity-60 resize-none"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-[#52605A]">{commentInput.length}/800</span>
+                  <button
+                    type="submit"
+                    disabled={!isAuthenticated || commentSending || !commentInput.trim()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#0F4C3A] text-white rounded-md hover:bg-[#0B3A2C] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {commentSending ? 'Posting...' : 'Post Comment'}
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
+
           {sideTab === 'people' && (
             <div className="flex-1 overflow-y-auto p-4 divide-y divide-[#E2E5DE]">
-              {participants.length === 0 ? (
+              {moderationError && (
+                <div className="mb-3 px-3 py-2 rounded bg-[#FEF3F2] border border-[#B42318]/25 text-[11px] text-[#B42318]">
+                  {moderationError}
+                </div>
+              )}
+              {participants.filter((p) => !p.removed).length === 0 ? (
                 <p className="text-sm text-[#52605A] py-4">Connecting to live room roster...</p>
               ) : (
-                participants.map((p) => (
-                  <div key={p.clientId} className="py-3 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-[#13201B] truncate">{p.name}</p>
-                      <p className="text-xs text-[#52605A]">{p.role}</p>
-                    </div>
-                    {p.handRaised && (
-                      <span className="text-xs font-medium text-[#7A5616] whitespace-nowrap shrink-0">
-                        Hand Raised
-                      </span>
-                    )}
-                  </div>
-                ))
+                participants
+                  .filter((p) => !p.removed)
+                  .map((p) => {
+                    const isSelf = p.userId === userId;
+                    const peerIsStaff = isStaffRoleLabel(p.role);
+                    const canModeratePeer = isStaff && isAuthenticated && !isSelf && !peerIsStaff;
+                    const busy = moderationBusyUid === p.userId;
+                    return (
+                      <div key={p.clientId} className="py-3 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[#13201B] truncate">
+                              {p.name}
+                              {isSelf && <span className="text-xs font-normal text-[#52605A]"> (You)</span>}
+                            </p>
+                            <p className="text-xs text-[#52605A]">{p.role}</p>
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            {p.handRaised && (
+                              <span className="text-[11px] font-semibold text-[#7A5616] whitespace-nowrap">
+                                Hand Raised
+                              </span>
+                            )}
+                            {!peerIsStaff && (
+                              <span
+                                className={`text-[10px] font-medium whitespace-nowrap ${
+                                  p.canSpeak && !p.forceMuted ? 'text-[#0F4C3A]' : 'text-[#52605A]'
+                                }`}
+                              >
+                                {p.canSpeak && !p.forceMuted ? 'Allowed to Speak' : 'Muted'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {canModeratePeer && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {p.canSpeak && !p.forceMuted ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleMuteParticipant(p.userId)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-[#E2E5DE] text-[#13201B] rounded hover:bg-[#F1F2EE] disabled:opacity-50 cursor-pointer"
+                              >
+                                <MicOff className="w-3 h-3" />
+                                Mute
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleAllowSpeak(p.userId, true)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-[#0F4C3A] text-white rounded hover:bg-[#0B3A2C] disabled:opacity-50 cursor-pointer"
+                              >
+                                <Mic className="w-3 h-3" />
+                                Allow Speak
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleRemoveParticipant(p.userId)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-[#B42318]/30 text-[#B42318] bg-[#FEF3F2] rounded hover:bg-[#FEE4E2] disabled:opacity-50 cursor-pointer"
+                            >
+                              <UserX className="w-3 h-3" />
+                              Remove
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
               )}
             </div>
           )}

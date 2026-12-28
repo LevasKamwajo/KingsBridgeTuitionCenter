@@ -48,6 +48,15 @@ export interface ClassroomMessage {
   timestamp: number;
 }
 
+export interface ClassroomComment {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorRole: string;
+  text: string;
+  timestamp: number;
+}
+
 export interface ClassroomParticipant {
   clientId: string;
   userId: string;
@@ -56,6 +65,9 @@ export interface ClassroomParticipant {
   color: string;
   handRaised: boolean;
   isTyping?: boolean;
+  canSpeak?: boolean;
+  forceMuted?: boolean;
+  removed?: boolean;
   joinedAt: number;
 }
 
@@ -235,6 +247,9 @@ export function subscribeToClassroom(
             color: String(data.color || '#0F4C3A'),
             handRaised: Boolean(data.handRaised),
             isTyping: Boolean(data.isTyping),
+            canSpeak: Boolean(data.canSpeak),
+            forceMuted: Boolean(data.forceMuted),
+            removed: Boolean(data.removed),
             joinedAt: tsToMillis(data.updatedAt),
           };
         });
@@ -349,20 +364,33 @@ export async function sendClassroomMessage(
 
 export async function upsertClassroomParticipant(
   rawRoomId: string,
-  participant: {uid: string; name: string; role: string; color: string; handRaised: boolean; isTyping?: boolean},
+  participant: {
+    uid: string;
+    name: string;
+    role: string;
+    color: string;
+    handRaised: boolean;
+    isTyping?: boolean;
+    canSpeak?: boolean;
+  },
 ): Promise<void> {
   const roomId = sanitizeClassroomId(rawRoomId);
   const path = `classRooms/${roomId}/participants/${participant.uid}`;
   try {
-    await setDoc(doc(db, 'classRooms', roomId, 'participants', participant.uid), {
-      uid: participant.uid,
-      name: (participant.name || 'Member').slice(0, 80),
-      role: (participant.role || 'Learner').slice(0, 40),
-      color: participant.color.slice(0, 24),
-      handRaised: Boolean(participant.handRaised),
-      isTyping: Boolean(participant.isTyping),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'classRooms', roomId, 'participants', participant.uid),
+      {
+        uid: participant.uid,
+        name: (participant.name || 'Member').slice(0, 80),
+        role: (participant.role || 'Learner').slice(0, 40),
+        color: participant.color.slice(0, 24),
+        handRaised: Boolean(participant.handRaised),
+        isTyping: Boolean(participant.isTyping),
+        ...(participant.canSpeak !== undefined ? {canSpeak: Boolean(participant.canSpeak)} : {}),
+        updatedAt: serverTimestamp(),
+      },
+      {merge: true},
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -384,11 +412,143 @@ export async function setClassroomTyping(
   }
 }
 
+export async function setParticipantCanSpeak(
+  rawRoomId: string,
+  targetUid: string,
+  canSpeak: boolean,
+): Promise<void> {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  const path = `classRooms/${roomId}/participants/${targetUid}`;
+  try {
+    await updateDoc(doc(db, 'classRooms', roomId, 'participants', targetUid), {
+      canSpeak: Boolean(canSpeak),
+      forceMuted: !canSpeak,
+      ...(canSpeak ? {handRaised: false} : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function setParticipantForceMuted(
+  rawRoomId: string,
+  targetUid: string,
+  forceMuted: boolean,
+): Promise<void> {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  const path = `classRooms/${roomId}/participants/${targetUid}`;
+  try {
+    await updateDoc(doc(db, 'classRooms', roomId, 'participants', targetUid), {
+      forceMuted: Boolean(forceMuted),
+      ...(forceMuted ? {canSpeak: false} : {}),
+      updatedAt: serverTimestamp(),
+    });
+    if (forceMuted) {
+      await updateDoc(doc(db, 'classRooms', roomId, 'videoPeers', targetUid), {
+        micMuted: true,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeParticipantFromClass(
+  rawRoomId: string,
+  targetUid: string,
+): Promise<void> {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  try {
+    await updateDoc(doc(db, 'classRooms', roomId, 'participants', targetUid), {
+      removed: true,
+      canSpeak: false,
+      forceMuted: true,
+      handRaised: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Fallback if doc already removed
+  }
+  await deleteDoc(doc(db, 'classRooms', roomId, 'videoPeers', targetUid)).catch(() => {});
+}
+
 export async function removeClassroomParticipant(rawRoomId: string, uid: string): Promise<void> {
   const roomId = sanitizeClassroomId(rawRoomId);
   try {
     await deleteDoc(doc(db, 'classRooms', roomId, 'participants', uid));
   } catch {
     // Non-fatal cleanup on leave
+  }
+}
+
+export function subscribeToClassroomComments(
+  rawRoomId: string,
+  onComments: (comments: ClassroomComment[]) => void,
+  onError?: (message: string) => void,
+): Unsubscribe {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  const commentsQuery = query(
+    collection(db, 'classRooms', roomId, 'comments'),
+    orderBy('createdAt', 'desc'),
+    limit(150),
+  );
+  return onSnapshot(
+    commentsQuery,
+    (snap) => {
+      const list: ClassroomComment[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            authorId: String(data.authorId || ''),
+            authorName: String(data.authorName || 'Member'),
+            authorRole: String(data.authorRole || 'Learner'),
+            text: String(data.text || ''),
+            timestamp: tsToMillis(data.createdAt),
+          };
+        })
+        .reverse();
+      onComments(list);
+    },
+    (err) => {
+      console.error('Comments listener error:', err);
+      onError?.('Could not load classroom comments.');
+    },
+  );
+}
+
+export async function postClassroomComment(
+  rawRoomId: string,
+  comment: {id: string; authorId: string; authorName: string; authorRole: string; text: string},
+): Promise<void> {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  const commentId = comment.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || `c-${Date.now()}`;
+  const cleanText = comment.text.trim().slice(0, 800);
+  if (!cleanText) return;
+  const path = `classRooms/${roomId}/comments/${commentId}`;
+  try {
+    await setDoc(doc(db, 'classRooms', roomId, 'comments', commentId), {
+      authorId: comment.authorId,
+      authorName: (comment.authorName || 'Member').slice(0, 80),
+      authorRole: (comment.authorRole || 'Learner').slice(0, 40),
+      text: cleanText,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteClassroomComment(rawRoomId: string, commentId: string): Promise<void> {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  const cleanId = commentId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  if (!cleanId) return;
+  const path = `classRooms/${roomId}/comments/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'classRooms', roomId, 'comments', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
