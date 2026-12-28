@@ -21,6 +21,7 @@ import {
   parseSubjectsCsv,
   sanitizeId,
 } from './catalog';
+import type {QuizQuestion, QuizSet} from './eczQuizzes';
 import type {
   AdminInvite,
   Assessment,
@@ -318,6 +319,7 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
       where('visibility', '==', 'enrolled'),
       limit(60),
     );
+    const eczQuizzesQ = query(collection(db, 'eczQuizzes'), limit(100));
 
     const [
       coursesSnap,
@@ -329,6 +331,7 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
       paymentsSnap,
       quizAttemptsSnap,
       resourcesSnap,
+      eczQuizzesSnap,
     ] = await Promise.all([
       getDocs(coursesQ),
       getDocs(sessionsQ),
@@ -339,6 +342,7 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
       getDocs(paymentsQ),
       getDocs(quizAttemptsQ),
       getDocs(resourcesQ),
+      getDocs(eczQuizzesQ),
     ]);
 
     let inquiries: Inquiry[] = [];
@@ -400,6 +404,10 @@ export async function fetchPortalData(uid: string, isAdmin: boolean, isStaff: bo
       invoices: invoicesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Invoice, 'id'>)})),
       payments: paymentsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<PaymentReceipt, 'id'>)})),
       quizAttempts: quizAttemptsSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<QuizAttempt, 'id'>)})),
+      customQuizzes: eczQuizzesSnap.docs
+        .map((d) => mapEczQuizDoc(d.id, d.data() as Record<string, unknown>))
+        .filter((q): q is QuizSet => q !== null)
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
       resources: resourcesSnap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<ResourceItem, 'id'>)})),
       inquiries,
       tutorInvites,
@@ -918,6 +926,129 @@ export async function saveQuizAttempt(input: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `quizAttempts/${id}`);
+  }
+}
+
+function mapEczQuizDoc(id: string, raw: Record<string, unknown>): QuizSet | null {
+  try {
+    const rawJson = typeof raw.questionsJson === 'string' ? raw.questionsJson : '[]';
+    const parsed = JSON.parse(rawJson) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    const questions: QuizQuestion[] = parsed
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as Record<string, unknown>).prompt === 'string' &&
+          Array.isArray((item as Record<string, unknown>).options),
+      )
+      .map((q, idx) => ({
+        id: String(q.id || `q-${idx + 1}`),
+        prompt: String(q.prompt).trim(),
+        options: (q.options as unknown[]).map((opt) => String(opt || '')).slice(0, 6),
+        correctIndex: Math.max(0, Math.min(5, Math.round(Number(q.correctIndex) || 0))),
+        explanation: String(q.explanation || '').trim(),
+      }))
+      .filter((q) => q.prompt.length > 0 && q.options.length >= 2);
+    if (questions.length === 0) return null;
+    const ts = raw.createdAt as {toMillis?: () => number} | undefined;
+    return {
+      id,
+      subject: String(raw.subject || 'General').trim(),
+      title: String(raw.title || 'ECZ Quiz').trim(),
+      paperCode: String(raw.paperCode || 'Custom').trim(),
+      level: String(raw.level || 'ECZ / GCE').trim(),
+      durationMinutes: Math.max(1, Math.min(180, Math.round(Number(raw.durationMinutes) || 15))),
+      questions,
+      isCustom: true,
+      createdByUid: String(raw.createdByUid || ''),
+      createdByName: String(raw.createdByName || 'Tutor'),
+      createdAt: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function createEczQuiz(input: {
+  subject: string;
+  title: string;
+  paperCode: string;
+  level: string;
+  durationMinutes: number;
+  questions: QuizQuestion[];
+  createdByName: string;
+}): Promise<QuizSet> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  const cleanQuestions: QuizQuestion[] = input.questions
+    .slice(0, 50)
+    .map((q, idx) => {
+      const options = q.options.map((opt) => opt.trim().slice(0, 200)).filter(Boolean).slice(0, 6);
+      return {
+        id: `q${idx + 1}`,
+        prompt: q.prompt.trim().slice(0, 500),
+        options,
+        correctIndex: Math.max(0, Math.min(Math.max(0, options.length - 1), Math.round(q.correctIndex))),
+        explanation: (q.explanation || '').trim().slice(0, 400),
+      };
+    })
+    .filter((q) => q.prompt.length > 0 && q.options.length >= 2);
+
+  if (cleanQuestions.length === 0) {
+    throw new Error('Add at least one complete question with at least two answer choices.');
+  }
+  const questionsJson = JSON.stringify(cleanQuestions);
+  if (questionsJson.length > 30000) {
+    throw new Error('This quiz is too long. Shorten the questions or split into two quizzes.');
+  }
+
+  const subject = input.subject.trim().slice(0, 60);
+  const title = input.title.trim().slice(0, 140);
+  const paperCode = (input.paperCode.trim() || 'Practice Quiz').slice(0, 40);
+  const level = (input.level.trim() || 'Grades 10–12 & GCE').slice(0, 80);
+  const durationMinutes = Math.max(1, Math.min(180, Math.round(Number(input.durationMinutes) || 15)));
+  const createdByName = (input.createdByName.trim() || 'Tutor').slice(0, 80);
+
+  const id = makeDocId('eczquiz');
+  try {
+    await setDoc(doc(db, 'eczQuizzes', id), {
+      subject,
+      title,
+      paperCode,
+      level,
+      durationMinutes,
+      questionCount: cleanQuestions.length,
+      questionsJson,
+      createdByUid: uid,
+      createdByName,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      id,
+      subject,
+      title,
+      paperCode,
+      level,
+      durationMinutes,
+      questions: cleanQuestions,
+      isCustom: true,
+      createdByUid: uid,
+      createdByName,
+      createdAt: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `eczQuizzes/${id}`);
+  }
+}
+
+export async function deleteEczQuiz(quizId: string): Promise<void> {
+  const cleanId = sanitizeId(quizId);
+  if (!cleanId) return;
+  try {
+    await deleteDoc(doc(db, 'eczQuizzes', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `eczQuizzes/${cleanId}`);
   }
 }
 

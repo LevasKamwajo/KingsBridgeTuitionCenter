@@ -52,12 +52,14 @@ import {
   createAssessment,
   createClassSession,
   createCourse,
+  createEczQuiz,
   createInvoice,
   createResource,
   createStudent,
   createTutorInvite,
   deleteAdminInvite,
   deleteClassSession,
+  deleteEczQuiz,
   deletePublicTutor,
   deleteResource,
   deleteStudentRecord,
@@ -81,6 +83,7 @@ import {
   upsertPublicTutor,
   verifyMobileMoneyPayment,
 } from '../lib/firestoreService';
+import type {QuizSet} from '../lib/eczQuizzes';
 import {QuizzesView} from './QuizzesView';
 import {FeeReceiptModal, ReportCardModal} from './ReportCardModal';
 import {PWAInstallButton} from './PWAInstallButton';
@@ -171,6 +174,7 @@ interface PortalViewProps {
   invoices: Invoice[];
   payments: PaymentReceipt[];
   quizAttempts: QuizAttempt[];
+  customQuizzes?: QuizSet[];
   resources: ResourceItem[];
   inquiries: Inquiry[];
   tutorInvites: TutorInvite[];
@@ -197,6 +201,7 @@ export function PortalView({
   invoices,
   payments,
   quizAttempts,
+  customQuizzes = [],
   resources,
   inquiries,
   tutorInvites,
@@ -568,6 +573,14 @@ export function PortalView({
       normalizeSubjectMatches(myAssignedSubjects, {courseTitle: att.courseTitle}),
     );
   }, [isRestrictedTutor, myAssignedSubjects, attendance]);
+
+  const visibleQuizAttempts = useMemo(() => {
+    if (!isRestrictedTutor) return quizAttempts;
+    if (myAssignedSubjects.length === 0) return [];
+    return quizAttempts.filter((att) =>
+      normalizeSubjectMatches(myAssignedSubjects, {subject: att.subject, courseTitle: att.quizTitle}),
+    );
+  }, [isRestrictedTutor, myAssignedSubjects, quizAttempts]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1709,7 +1722,7 @@ export function PortalView({
                 </div>
                 <div className="bg-white border border-[#E2E5DE] rounded-lg p-5">
                   <p className="text-xs text-[#52605A]">ECZ Quiz Attempts</p>
-                  <p className="mt-2 font-mono text-2xl font-semibold text-[#13201B] tabular-nums">{quizAttempts.length}</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#13201B] tabular-nums">{visibleQuizAttempts.length}</p>
                 </div>
                 <div className="bg-white border border-[#E2E5DE] rounded-lg p-5">
                   <p className="text-xs text-[#52605A]">{isAdmin ? 'Open Tuition Fees' : 'Balance Due'}</p>
@@ -2440,8 +2453,16 @@ export function PortalView({
           {/* ECZ QUIZZES TAB */}
           {activeTab === 'quizzes' && (
             <QuizzesView
-              attempts={quizAttempts}
+              attempts={visibleQuizAttempts}
+              customQuizzes={customQuizzes}
               isAuthenticated
+              isStaff={isStaff}
+              isAdmin={isAdmin}
+              isOwner={isOwner}
+              currentUserId={profile.uid}
+              currentUserName={profile.displayName}
+              assignedSubjects={myAssignedSubjects}
+              students={students}
               onSaveAttempt={async (data) => {
                 await saveQuizAttempt({
                   studentName: students[0]?.fullName || profile.displayName,
@@ -2449,6 +2470,25 @@ export function PortalView({
                 });
                 await onRefresh();
               }}
+              onCreateQuiz={
+                isStaff
+                  ? async (input) => {
+                      const created = await createEczQuiz(input);
+                      await onRefresh();
+                      notify(`Published quiz "${created.title}".`);
+                      return created;
+                    }
+                  : undefined
+              }
+              onDeleteQuiz={
+                isStaff
+                  ? async (quizId) => {
+                      await deleteEczQuiz(quizId);
+                      await onRefresh();
+                      notify('Deleted quiz.');
+                    }
+                  : undefined
+              }
             />
           )}
 

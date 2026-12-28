@@ -1,6 +1,9 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   ArrowLeft,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Copy,
   Download,
@@ -27,11 +30,15 @@ import {
   Video,
   FileText,
   Check,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {buildWhatsAppUrl} from '../lib/catalog';
 import {BuiltInVideoPanel, type VideoCallState} from './BuiltInVideoPanel';
 import type {ClassSession, ResourceItem} from '../types';
 import {
+  clearBoardPage,
   clearClassroomStrokes,
   deleteClassroomComment,
   deleteClassroomStroke,
@@ -39,16 +46,19 @@ import {
   removeClassroomParticipant,
   removeParticipantFromClass,
   sanitizeClassroomId,
+  saveBoardPage,
   saveClassroomStroke,
   saveRoomTheme,
   sendClassroomMessage,
   setClassroomTyping,
   setParticipantCanSpeak,
   setParticipantForceMuted,
+  subscribeToBoardPage,
   subscribeToClassroom,
   subscribeToClassroomComments,
   upsertClassroomParticipant,
   type BoardTheme,
+  type ClassroomBoardPage,
   type ClassroomComment,
   type ClassroomMessage as ChatMessage,
   type ClassroomParticipant as Participant,
@@ -56,6 +66,12 @@ import {
   type DrawTool,
   type StrokePoint,
 } from '../lib/classroomService';
+import {
+  destroyPdfDocument,
+  openPdfDocument,
+  renderPdfPage,
+  type LoadedPdfDocument,
+} from '../lib/pdfBoardService';
 
 const PARTICIPANT_COLORS = ['#0F4C3A', '#1D4ED8', '#9C7125', '#7C3AED', '#BE123C', '#0369A1'];
 
@@ -162,8 +178,16 @@ export function LiveClassroomView({
   const [attendanceSaved, setAttendanceSaved] = useState(false);
   const [attendanceBusy, setAttendanceBusy] = useState(false);
   const [textDraft, setTextDraft] = useState<{x: number; y: number; value: string} | null>(null);
+  const [boardPage, setBoardPage] = useState<ClassroomBoardPage | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState('');
+  const [pdfZoom, setPdfZoom] = useState(1);
+  const [pdfPageInput, setPdfPageInput] = useState('1');
+  const [localPdfMeta, setLocalPdfMeta] = useState<{title: string; totalPages: number} | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const localPdfDocRef = useRef<LoadedPdfDocument | null>(null);
   const isDrawingRef = useRef(false);
   const activeStrokeRef = useRef<WhiteboardStroke | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -257,6 +281,15 @@ export function LiveClassroomView({
       (message) => setCommentError(message),
     );
 
+    const unsubBoardPage = subscribeToBoardPage(
+      roomId,
+      (page) => {
+        setBoardPage(page);
+        if (page) setPdfPageInput(String(page.pageNumber));
+      },
+      (message) => setPdfError(message),
+    );
+
     return () => {
       if (typingTimerRef.current !== null) {
         window.clearTimeout(typingTimerRef.current);
@@ -265,9 +298,17 @@ export function LiveClassroomView({
       isTypingSentRef.current = false;
       unsub();
       unsubComments();
+      unsubBoardPage();
       void removeClassroomParticipant(roomId, userId);
     };
   }, [isAuthenticated, isStaff, roomId, userId, userName, userRole, myColor]);
+
+  useEffect(() => {
+    return () => {
+      void destroyPdfDocument(localPdfDocRef.current);
+      localPdfDocRef.current = null;
+    };
+  }, []);
 
   const anyOtherTyping = participants.some((p) => p.userId !== userId && p.isTyping);
   useEffect(() => {
@@ -291,7 +332,12 @@ export function LiveClassroomView({
       ctx.lineJoin = 'round';
 
       if (s.tool === 'eraser') {
-        ctx.strokeStyle = boardTheme === 'chalkboard' ? '#192A24' : '#FFFFFF';
+        if (boardPage) {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.strokeStyle = 'rgba(0,0,0,1)';
+        } else {
+          ctx.strokeStyle = boardTheme === 'chalkboard' ? '#192A24' : '#FFFFFF';
+        }
         ctx.lineWidth = s.width * 4;
       } else if (s.tool === 'highlighter') {
         ctx.strokeStyle = s.color;
@@ -331,7 +377,7 @@ export function LiveClassroomView({
       }
       ctx.restore();
     },
-    [boardTheme],
+    [boardTheme, boardPage],
   );
 
   const renderCanvas = useCallback(
@@ -354,23 +400,27 @@ export function LiveClassroomView({
 
       const w = rect.width;
       const h = rect.height;
-      ctx.fillStyle = boardTheme === 'chalkboard' ? '#192A24' : '#FFFFFF';
-      ctx.fillRect(0, 0, w, h);
+      ctx.clearRect(0, 0, w, h);
 
-      if (boardTheme === 'grid') {
-        ctx.strokeStyle = '#E8EBE6';
-        ctx.lineWidth = 1;
-        const step = 28;
-        ctx.beginPath();
-        for (let x = step; x < w; x += step) {
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, h);
+      if (!boardPage) {
+        ctx.fillStyle = boardTheme === 'chalkboard' ? '#192A24' : '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+
+        if (boardTheme === 'grid') {
+          ctx.strokeStyle = '#E8EBE6';
+          ctx.lineWidth = 1;
+          const step = 28;
+          ctx.beginPath();
+          for (let x = step; x < w; x += step) {
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, h);
+          }
+          for (let y = step; y < h; y += step) {
+            ctx.moveTo(0, y);
+            ctx.lineTo(w, y);
+          }
+          ctx.stroke();
         }
-        for (let y = step; y < h; y += step) {
-          ctx.moveTo(0, y);
-          ctx.lineTo(w, y);
-        }
-        ctx.stroke();
       }
 
       for (const s of strokes) {
@@ -381,7 +431,7 @@ export function LiveClassroomView({
       }
       ctx.restore();
     },
-    [strokes, boardTheme, drawStrokeOnCtx],
+    [strokes, boardTheme, boardPage, drawStrokeOnCtx],
   );
 
   useEffect(() => {
@@ -389,8 +439,17 @@ export function LiveClassroomView({
     renderCanvas();
     const onResize = () => renderCanvas();
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [renderCanvas, stageMode]);
+    const canvasEl = canvasRef.current;
+    let observer: ResizeObserver | null = null;
+    if (canvasEl && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => renderCanvas());
+      observer.observe(canvasEl);
+    }
+    return () => {
+      window.removeEventListener('resize', onResize);
+      observer?.disconnect();
+    };
+  }, [renderCanvas, stageMode, boardPage, pdfZoom]);
 
   const getNormalizedPoint = (e: React.PointerEvent<HTMLCanvasElement>): StrokePoint => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -498,13 +557,130 @@ export function LiveClassroomView({
     }
   };
 
+  const publishRenderedPage = async (doc: LoadedPdfDocument, title: string, pageNum: number) => {
+    const rendered = await renderPdfPage(doc, pageNum);
+    const nextPage: ClassroomBoardPage = {
+      title,
+      pageNumber: rendered.pageNumber,
+      totalPages: rendered.totalPages,
+      imageDataUrl: rendered.imageDataUrl,
+      width: rendered.width,
+      height: rendered.height,
+      uploadedByUid: userId,
+      uploadedByName: userName,
+      updatedAt: Date.now(),
+    };
+    setBoardPage(nextPage);
+    setPdfPageInput(String(rendered.pageNumber));
+    if (isAuthenticated) {
+      await saveBoardPage(roomId, {
+        title: nextPage.title,
+        pageNumber: nextPage.pageNumber,
+        totalPages: nextPage.totalPages,
+        imageDataUrl: nextPage.imageDataUrl,
+        width: nextPage.width,
+        height: nextPage.height,
+        uploadedByUid: nextPage.uploadedByUid,
+        uploadedByName: nextPage.uploadedByName,
+      });
+    }
+  };
+
+  const handleOpenPdfFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canWriteBoard) return;
+    setPdfError('');
+    setPdfBusy(true);
+    try {
+      const opened = await openPdfDocument(file);
+      await destroyPdfDocument(localPdfDocRef.current);
+      localPdfDocRef.current = opened.doc;
+      setLocalPdfMeta({title: opened.title, totalPages: opened.totalPages});
+      setPdfZoom(1);
+      await publishRenderedPage(opened.doc, opened.title, 1);
+    } catch (err) {
+      console.error('Could not open PDF book:', err);
+      const rawMsg = err instanceof Error ? err.message : '';
+      const isPassword = rawMsg.toLowerCase().includes('password');
+      setPdfError(
+        isPassword
+          ? 'This PDF is password-protected. Please remove the password and try again.'
+          : rawMsg || 'Could not open this PDF file. Please try another PDF.',
+      );
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const handleChangePdfPage = async (targetPage: number) => {
+    if (!canWriteBoard || !localPdfDocRef.current || !localPdfMeta || pdfBusy) return;
+    const clamped = Math.max(1, Math.min(localPdfMeta.totalPages, Math.round(targetPage)));
+    setPdfError('');
+    setPdfBusy(true);
+    try {
+      await publishRenderedPage(localPdfDocRef.current, localPdfMeta.title, clamped);
+    } catch (err) {
+      console.error('Could not change PDF page:', err);
+      setPdfError(err instanceof Error ? err.message : 'Could not load that page.');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const handleClosePdfBook = async () => {
+    if (!canWriteBoard || pdfBusy) return;
+    setPdfError('');
+    setPdfBusy(true);
+    try {
+      await destroyPdfDocument(localPdfDocRef.current);
+      localPdfDocRef.current = null;
+      setLocalPdfMeta(null);
+      setBoardPage(null);
+      setPdfZoom(1);
+      setPdfPageInput('1');
+      if (isAuthenticated) {
+        await clearBoardPage(roomId);
+      }
+    } catch (err) {
+      console.error('Could not close PDF book:', err);
+      setPdfError('Could not close the shared PDF page. Please try again.');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
   const handleExportPng = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const link = document.createElement('a');
-    link.download = `kingsbridge-${roomId}-board.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
+    const downloadDataUrl = (url: string) => {
+      const link = document.createElement('a');
+      link.download = `kingsbridge-${roomId}-${boardPage ? `page-${boardPage.pageNumber}` : 'board'}.png`;
+      link.href = url;
+      link.click();
+    };
+    if (!boardPage) {
+      downloadDataUrl(canvas.toDataURL('image/png'));
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      const merged = document.createElement('canvas');
+      merged.width = canvas.width;
+      merged.height = canvas.height;
+      const ctx = merged.getContext('2d');
+      if (!ctx) {
+        downloadDataUrl(canvas.toDataURL('image/png'));
+        return;
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, merged.width, merged.height);
+      ctx.drawImage(img, 0, 0, merged.width, merged.height);
+      ctx.drawImage(canvas, 0, 0, merged.width, merged.height);
+      downloadDataUrl(merged.toDataURL('image/png'));
+    };
+    img.onerror = () => downloadDataUrl(canvas.toDataURL('image/png'));
+    img.src = boardPage.imageDataUrl;
   };
 
   const handleChatInputChange = (nextVal: string) => {
@@ -971,12 +1147,31 @@ export function LiveClassroomView({
                     <select
                       value={boardTheme}
                       onChange={(e) => handleThemeChange(e.target.value as BoardTheme)}
-                      className="text-xs border border-[#E2E5DE] rounded px-2 py-1 bg-white text-[#13201B]"
+                      disabled={Boolean(boardPage)}
+                      className="text-xs border border-[#E2E5DE] rounded px-2 py-1 bg-white text-[#13201B] disabled:opacity-50"
                     >
                       <option value="whiteboard">Whiteboard</option>
                       <option value="grid">Graph Grid</option>
                       <option value="chalkboard">Chalkboard</option>
                     </select>
+
+                    <input
+                      ref={pdfInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      onChange={handleOpenPdfFile}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={pdfBusy}
+                      onClick={() => pdfInputRef.current?.click()}
+                      title="Display a PDF textbook or past paper on the whiteboard"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-[#E8F0ED] text-[#0F4C3A] border border-[#0F4C3A]/30 rounded hover:bg-[#D5E6DF] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>{pdfBusy ? 'Loading...' : boardPage ? 'Change PDF' : 'PDF Book'}</span>
+                    </button>
 
                     <div className="flex items-center gap-1">
                       <button
@@ -997,7 +1192,7 @@ export function LiveClassroomView({
                       </button>
                       <button
                         type="button"
-                        title="Clear Board"
+                        title="Clear Ink"
                         onClick={handleClearBoard}
                         className="p-1.5 text-[#B42318] hover:bg-[#FEE4E2] rounded cursor-pointer"
                       >
@@ -1023,70 +1218,277 @@ export function LiveClassroomView({
                 </div>
               )}
 
+              {pdfError && (
+                <div className="px-4 py-2 bg-[#FEF3F2] border-b border-[#B42318]/25 text-xs text-[#B42318] flex items-center justify-between gap-2">
+                  <span>{pdfError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPdfError('')}
+                    aria-label="Dismiss PDF message"
+                    className="p-0.5 hover:bg-[#FEE4E2] rounded cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {boardPage && (
+                <div className="bg-[#F1F4F1] border-b border-[#CBD0C8] px-3 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <BookOpen className="w-3.5 h-3.5 text-[#0F4C3A] shrink-0" />
+                    <span className="font-semibold text-[#13201B] truncate max-w-[180px] sm:max-w-[260px]">
+                      {boardPage.title}
+                    </span>
+                    <span className="text-[#52605A] whitespace-nowrap">
+                      Page {boardPage.pageNumber} / {boardPage.totalPages}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {canWriteBoard && localPdfMeta && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={pdfBusy || boardPage.pageNumber <= 1}
+                          onClick={() => void handleChangePdfPage(boardPage.pageNumber - 1)}
+                          aria-label="Previous PDF page"
+                          className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-semibold bg-white border border-[#CBD0C8] text-[#13201B] rounded hover:bg-[#E8F0ED] disabled:opacity-45 cursor-pointer"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                          Prev
+                        </button>
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const n = Number(pdfPageInput);
+                            if (Number.isFinite(n)) void handleChangePdfPage(n);
+                          }}
+                          className="flex items-center"
+                        >
+                          <input
+                            type="number"
+                            min={1}
+                            max={localPdfMeta.totalPages}
+                            value={pdfPageInput}
+                            onChange={(e) => setPdfPageInput(e.target.value)}
+                            aria-label="Jump to page number"
+                            className="w-12 px-1.5 py-1 text-[11px] text-center bg-white border border-[#CBD0C8] rounded focus:outline-none focus:border-[#0F4C3A]"
+                          />
+                        </form>
+                        <button
+                          type="button"
+                          disabled={pdfBusy || boardPage.pageNumber >= localPdfMeta.totalPages}
+                          onClick={() => void handleChangePdfPage(boardPage.pageNumber + 1)}
+                          aria-label="Next PDF page"
+                          className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-semibold bg-white border border-[#CBD0C8] text-[#13201B] rounded hover:bg-[#E8F0ED] disabled:opacity-45 cursor-pointer"
+                        >
+                          Next
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-0.5 bg-white border border-[#CBD0C8] rounded px-1 py-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setPdfZoom((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}
+                        aria-label="Zoom out"
+                        className="p-0.5 text-[#52605A] hover:text-[#13201B] cursor-pointer"
+                      >
+                        <ZoomOut className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-[11px] font-mono tabular-nums px-1 text-[#13201B]">
+                        {Math.round(pdfZoom * 100)}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPdfZoom((z) => Math.min(2, Math.round((z + 0.25) * 100) / 100))}
+                        aria-label="Zoom in"
+                        className="p-0.5 text-[#52605A] hover:text-[#13201B] cursor-pointer"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {canWriteBoard && (
+                      <>
+                        {!localPdfMeta && (
+                          <button
+                            type="button"
+                            onClick={() => pdfInputRef.current?.click()}
+                            className="px-2 py-1 text-[11px] font-semibold bg-white border border-[#0F4C3A]/35 text-[#0F4C3A] rounded hover:bg-[#E8F0ED] cursor-pointer whitespace-nowrap"
+                          >
+                            Re-open File to Flip
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={pdfBusy}
+                          onClick={handleClearBoard}
+                          className="px-2 py-1 text-[11px] font-semibold bg-white border border-[#CBD0C8] text-[#13201B] rounded hover:bg-[#F9F9F7] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        >
+                          Clear Ink
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pdfBusy}
+                          onClick={() => void handleClosePdfBook()}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-[#B42318]/30 text-[#B42318] bg-[#FEF3F2] rounded hover:bg-[#FEE4E2] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        >
+                          <X className="w-3 h-3" />
+                          Close Book
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Interactive Canvas Surface */}
-              <div className="relative flex-1 min-h-[420px] overflow-hidden select-none">
-                <canvas
-                  ref={canvasRef}
-                  onPointerDown={handlePointerDown}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={handlePointerUp}
-                  onPointerLeave={handlePointerUp}
-                  className={`w-full h-full block touch-none ${
-                    canWriteBoard ? 'cursor-crosshair' : 'pointer-events-none cursor-default'
-                  }`}
-                />
-                {canWriteBoard && textDraft && (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!canWriteBoard) return;
-                      const val = textDraft.value.trim();
-                      if (val) {
-                        emitStroke({
-                          id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                          tool: 'text',
-                          color,
-                          width: strokeWidth,
-                          startX: textDraft.x,
-                          startY: textDraft.y,
-                          text: val.slice(0, 200),
-                          authorId: userId,
-                          authorName: userName,
-                          createdAt: Date.now(),
-                        });
-                      }
-                      setTextDraft(null);
-                    }}
-                    className="absolute z-10 flex items-center gap-1.5 bg-white border border-[#E2E5DE] shadow-md rounded-md p-1.5"
+              {boardPage ? (
+                <div className="relative flex-1 min-h-[420px] max-h-[calc(100vh-12rem)] overflow-auto bg-[#E8EBE6] p-2 sm:p-4 flex justify-center items-start select-none">
+                  <div
+                    className="relative bg-white shadow-sm border border-[#CBD0C8] shrink-0"
                     style={{
-                      left: `${Math.min(72, Math.max(4, textDraft.x * 100))}%`,
-                      top: `${Math.min(82, Math.max(4, textDraft.y * 100))}%`,
+                      width: `${Math.min(1800, Math.round(780 * pdfZoom))}px`,
+                      maxWidth: pdfZoom <= 1 ? '100%' : 'none',
+                      aspectRatio: `${boardPage.width} / ${boardPage.height}`,
                     }}
                   >
-                    <input
-                      autoFocus
-                      type="text"
-                      value={textDraft.value}
-                      onChange={(e) => setTextDraft({...textDraft, value: e.target.value})}
-                      placeholder="Type equation or note..."
-                      className="px-2 py-1 text-xs border border-[#E2E5DE] rounded focus:outline-none focus:border-[#0F4C3A] w-44"
+                    <img
+                      src={boardPage.imageDataUrl}
+                      alt={`${boardPage.title} — Page ${boardPage.pageNumber}`}
+                      draggable={false}
+                      className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none bg-white"
                     />
-                    <button
-                      type="submit"
-                      className="px-2.5 py-1 text-xs font-semibold bg-[#0F4C3A] text-white rounded cursor-pointer"
+                    <canvas
+                      ref={canvasRef}
+                      onPointerDown={handlePointerDown}
+                      onPointerMove={handlePointerMove}
+                      onPointerUp={handlePointerUp}
+                      onPointerLeave={handlePointerUp}
+                      className={`absolute inset-0 w-full h-full block touch-none ${
+                        canWriteBoard ? 'cursor-crosshair' : 'pointer-events-none cursor-default'
+                      }`}
+                    />
+                    {canWriteBoard && textDraft && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!canWriteBoard) return;
+                          const val = textDraft.value.trim();
+                          if (val) {
+                            emitStroke({
+                              id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                              tool: 'text',
+                              color,
+                              width: strokeWidth,
+                              startX: textDraft.x,
+                              startY: textDraft.y,
+                              text: val.slice(0, 200),
+                              authorId: userId,
+                              authorName: userName,
+                              createdAt: Date.now(),
+                            });
+                          }
+                          setTextDraft(null);
+                        }}
+                        className="absolute z-10 flex items-center gap-1.5 bg-white border border-[#E2E5DE] shadow-md rounded-md p-1.5"
+                        style={{
+                          left: `${Math.min(72, Math.max(4, textDraft.x * 100))}%`,
+                          top: `${Math.min(82, Math.max(4, textDraft.y * 100))}%`,
+                        }}
+                      >
+                        <input
+                          autoFocus
+                          type="text"
+                          value={textDraft.value}
+                          onChange={(e) => setTextDraft({...textDraft, value: e.target.value})}
+                          placeholder="Type equation or note..."
+                          className="px-2 py-1 text-xs border border-[#E2E5DE] rounded focus:outline-none focus:border-[#0F4C3A] w-44"
+                        />
+                        <button
+                          type="submit"
+                          className="px-2.5 py-1 text-xs font-semibold bg-[#0F4C3A] text-white rounded cursor-pointer"
+                        >
+                          Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTextDraft(null)}
+                          className="px-1.5 py-1 text-xs text-[#52605A] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="relative flex-1 min-h-[420px] overflow-hidden select-none">
+                  <canvas
+                    ref={canvasRef}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerLeave={handlePointerUp}
+                    className={`w-full h-full block touch-none ${
+                      canWriteBoard ? 'cursor-crosshair' : 'pointer-events-none cursor-default'
+                    }`}
+                  />
+                  {canWriteBoard && textDraft && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!canWriteBoard) return;
+                        const val = textDraft.value.trim();
+                        if (val) {
+                          emitStroke({
+                            id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            tool: 'text',
+                            color,
+                            width: strokeWidth,
+                            startX: textDraft.x,
+                            startY: textDraft.y,
+                            text: val.slice(0, 200),
+                            authorId: userId,
+                            authorName: userName,
+                            createdAt: Date.now(),
+                          });
+                        }
+                        setTextDraft(null);
+                      }}
+                      className="absolute z-10 flex items-center gap-1.5 bg-white border border-[#E2E5DE] shadow-md rounded-md p-1.5"
+                      style={{
+                        left: `${Math.min(72, Math.max(4, textDraft.x * 100))}%`,
+                        top: `${Math.min(82, Math.max(4, textDraft.y * 100))}%`,
+                      }}
                     >
-                      Add
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTextDraft(null)}
-                      className="px-1.5 py-1 text-xs text-[#52605A] cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </form>
-                )}
-              </div>
+                      <input
+                        autoFocus
+                        type="text"
+                        value={textDraft.value}
+                        onChange={(e) => setTextDraft({...textDraft, value: e.target.value})}
+                        placeholder="Type equation or note..."
+                        className="px-2 py-1 text-xs border border-[#E2E5DE] rounded focus:outline-none focus:border-[#0F4C3A] w-44"
+                      />
+                      <button
+                        type="submit"
+                        className="px-2.5 py-1 text-xs font-semibold bg-[#0F4C3A] text-white rounded cursor-pointer"
+                      >
+                        Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTextDraft(null)}
+                        className="px-1.5 py-1 text-xs text-[#52605A] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
           </div>
           <div className={stageMode === 'video' ? 'flex-1 bg-[#13201B] flex flex-col' : 'hidden'}>
               {session.meetingProvider === 'Jitsi Built-In' ? (

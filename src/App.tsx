@@ -9,6 +9,8 @@ import {
   isDirectorOwnerEmail,
 } from './lib/firebase';
 import {
+  createEczQuiz,
+  deleteEczQuiz,
   ensureUserProfile,
   fetchPortalData,
   fetchPublicCourses,
@@ -17,6 +19,7 @@ import {
   saveQuizAttempt,
   updateSessionStatus,
 } from './lib/firestoreService';
+import type {QuizSet} from './lib/eczQuizzes';
 import {PREVIEW_RESOURCES, PREVIEW_SESSION, PUBLIC_COURSES_FALLBACK, canLearnerAttendSession} from './lib/catalog';
 import {ErrorBoundary} from './components/ErrorBoundary';
 import {PublicView} from './components/PublicView';
@@ -61,6 +64,7 @@ export default function App() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [payments, setPayments] = useState<PaymentReceipt[]>([]);
   const [quizAttempts, setQuizAttempts] = useState<QuizAttempt[]>([]);
+  const [customQuizzes, setCustomQuizzes] = useState<QuizSet[]>([]);
   const [resources, setResources] = useState<ResourceItem[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [tutorInvites, setTutorInvites] = useState<TutorInvite[]>([]);
@@ -137,6 +141,7 @@ export default function App() {
       setInvoices(data.invoices);
       setPayments(data.payments);
       setQuizAttempts(data.quizAttempts);
+      setCustomQuizzes(data.customQuizzes || []);
       setResources(data.resources);
       setInquiries(data.inquiries);
       setTutorInvites(data.tutorInvites);
@@ -214,6 +219,7 @@ export default function App() {
         setInvoices([]);
         setPayments([]);
         setQuizAttempts([]);
+        setCustomQuizzes([]);
         setResources([]);
         setInquiries([]);
         setTutorInvites([]);
@@ -334,7 +340,15 @@ export default function App() {
         <QuizzesView
           standalone
           attempts={quizAttempts}
+          customQuizzes={customQuizzes}
           isAuthenticated={Boolean(profile)}
+          isStaff={isStaff}
+          isAdmin={isAdmin}
+          isOwner={Boolean(profile && isDirectorOwnerEmail(profile.email))}
+          currentUserId={profile?.uid || ''}
+          currentUserName={profile?.displayName || 'Tutor'}
+          assignedSubjects={myAssignedSubjects}
+          students={students}
           onBack={() => setView(profile ? 'portal' : 'public')}
           onSignOut={profile ? handleSignOut : undefined}
           onSaveAttempt={
@@ -345,6 +359,23 @@ export default function App() {
                     ...data,
                   });
                   await loadPortal(profile);
+                }
+              : undefined
+          }
+          onCreateQuiz={
+            profile && isStaff
+              ? async (input) => {
+                  const created = await createEczQuiz(input);
+                  setCustomQuizzes((prev) => [created, ...prev]);
+                  return created;
+                }
+              : undefined
+          }
+          onDeleteQuiz={
+            profile && isStaff
+              ? async (quizId) => {
+                  await deleteEczQuiz(quizId);
+                  setCustomQuizzes((prev) => prev.filter((q) => q.id !== quizId));
                 }
               : undefined
           }
@@ -363,6 +394,7 @@ export default function App() {
           invoices={invoices}
           payments={payments}
           quizAttempts={quizAttempts}
+          customQuizzes={customQuizzes}
           resources={resources}
           inquiries={inquiries}
           tutorInvites={tutorInvites}

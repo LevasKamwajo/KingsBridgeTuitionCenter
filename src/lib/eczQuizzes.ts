@@ -14,6 +14,10 @@ export interface QuizSet {
   level: string;
   durationMinutes: number;
   questions: QuizQuestion[];
+  isCustom?: boolean;
+  createdByUid?: string;
+  createdByName?: string;
+  createdAt?: number;
 }
 
 export function calculateEczGrade(score: number, total: number): string {

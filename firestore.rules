@@ -245,6 +245,21 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidEczQuiz(data) {
+      return data.keys().hasAll(['subject', 'title', 'paperCode', 'level', 'durationMinutes', 'questionCount', 'questionsJson', 'createdByUid', 'createdByName', 'createdAt'])
+        && data.keys().hasOnly(['subject', 'title', 'paperCode', 'level', 'durationMinutes', 'questionCount', 'questionsJson', 'createdByUid', 'createdByName', 'createdAt'])
+        && isNonEmptyStr(data.subject, 2, 60)
+        && isNonEmptyStr(data.title, 2, 140)
+        && isNonEmptyStr(data.paperCode, 1, 40)
+        && isNonEmptyStr(data.level, 1, 80)
+        && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 180
+        && data.questionCount is number && data.questionCount >= 1 && data.questionCount <= 50
+        && isNonEmptyStr(data.questionsJson, 10, 30000)
+        && isValidId(data.createdByUid)
+        && isNonEmptyStr(data.createdByName, 1, 80)
+        && data.createdAt is timestamp;
+    }
+
     function isValidTutorInvite(data) {
       return data.keys().hasAll(['email', 'fullName', 'subjectArea', 'phone', 'status', 'createdByUid', 'createdAt'])
         && data.keys().hasOnly(['email', 'fullName', 'subjectArea', 'assignedSubjectsCsv', 'position', 'permissionsCsv', 'linkedUid', 'phone', 'status', 'createdByUid', 'createdAt'])
@@ -325,6 +340,21 @@ service cloud.firestore {
         && data.keys().hasOnly(['roomId', 'boardTheme', 'updatedAt'])
         && isValidId(data.roomId) && data.roomId.size() <= 64
         && data.boardTheme in ['whiteboard', 'chalkboard', 'grid']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoardPage(data) {
+      return data.keys().hasAll(['title', 'pageNumber', 'totalPages', 'imageDataUrl', 'width', 'height', 'uploadedByUid', 'uploadedByName', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'pageNumber', 'totalPages', 'imageDataUrl', 'width', 'height', 'uploadedByUid', 'uploadedByName', 'updatedAt'])
+        && isNonEmptyStr(data.title, 1, 140)
+        && data.pageNumber is number && data.pageNumber >= 1 && data.pageNumber <= 5000
+        && data.totalPages is number && data.totalPages >= 1 && data.totalPages <= 5000 && data.pageNumber <= data.totalPages
+        && data.imageDataUrl is string && data.imageDataUrl.size() >= 24 && data.imageDataUrl.size() <= 450000
+        && (data.imageDataUrl[0:23] == 'data:image/jpeg;base64,' || data.imageDataUrl[0:23] == 'data:image/webp;base64,')
+        && data.width is number && data.width >= 100 && data.width <= 4000
+        && data.height is number && data.height >= 100 && data.height <= 4000
+        && isValidId(data.uploadedByUid)
+        && isNonEmptyStr(data.uploadedByName, 1, 80)
         && data.updatedAt is timestamp;
     }
 
@@ -654,6 +684,20 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(attemptId);
     }
 
+    // Tutor & admin created ECZ practice quizzes
+    match /eczQuizzes/{quizId} {
+      allow get: if isSignedIn() && isValidId(quizId);
+      allow list: if isSignedIn();
+      allow create: if isStaff() && isValidId(quizId)
+        && isValidEczQuiz(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(quizId) && (
+        isAdmin() || (isStaff() && existing().createdByUid == request.auth.uid)
+      );
+    }
+
     // Lesson resources & recordings
     match /resources/{resourceId} {
       allow get: if isValidId(resourceId) && (isStaff() || (isSignedIn() && existing().visibility == 'enrolled'));
@@ -701,6 +745,20 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['boardTheme', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(roomId);
+
+      match /boardPage/{pageDocId} {
+        allow get: if isSignedIn() && isValidId(roomId) && roomId.size() <= 64 && pageDocId == 'current';
+        allow list: if false;
+        allow create: if isStaff() && isValidId(roomId) && roomId.size() <= 64 && pageDocId == 'current'
+          && isValidBoardPage(incoming())
+          && incoming().uploadedByUid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow update: if isStaff() && isValidId(roomId) && roomId.size() <= 64 && pageDocId == 'current'
+          && isValidBoardPage(incoming())
+          && incoming().uploadedByUid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow delete: if isStaff() && isValidId(roomId) && roomId.size() <= 64 && pageDocId == 'current';
+      }
 
       match /strokes/{strokeId} {
         allow get: if isSignedIn() && isValidId(roomId) && isValidId(strokeId);

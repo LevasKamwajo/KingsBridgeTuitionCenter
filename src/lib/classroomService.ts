@@ -71,6 +71,18 @@ export interface ClassroomParticipant {
   joinedAt: number;
 }
 
+export interface ClassroomBoardPage {
+  title: string;
+  pageNumber: number;
+  totalPages: number;
+  imageDataUrl: string;
+  width: number;
+  height: number;
+  uploadedByUid: string;
+  uploadedByName: string;
+  updatedAt: number;
+}
+
 const MAX_POINTS = 160;
 const MAX_POINTS_JSON_LEN = 15800;
 
@@ -548,6 +560,98 @@ export async function deleteClassroomComment(rawRoomId: string, commentId: strin
   const path = `classRooms/${roomId}/comments/${cleanId}`;
   try {
     await deleteDoc(doc(db, 'classRooms', roomId, 'comments', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToBoardPage(
+  rawRoomId: string,
+  onPage: (page: ClassroomBoardPage | null) => void,
+  onError?: (message: string) => void,
+): Unsubscribe {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  const ref = doc(db, 'classRooms', roomId, 'boardPage', 'current');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onPage(null);
+        return;
+      }
+      const data = snap.data();
+      const imageDataUrl = typeof data.imageDataUrl === 'string' ? data.imageDataUrl : '';
+      if (
+        !imageDataUrl ||
+        (!imageDataUrl.startsWith('data:image/jpeg;base64,') &&
+          !imageDataUrl.startsWith('data:image/webp;base64,'))
+      ) {
+        onPage(null);
+        return;
+      }
+      onPage({
+        title: String(data.title || 'PDF Book'),
+        pageNumber: Math.max(1, Number(data.pageNumber) || 1),
+        totalPages: Math.max(1, Number(data.totalPages) || 1),
+        imageDataUrl,
+        width: Math.max(100, Math.min(4000, Math.round(Number(data.width) || 1200))),
+        height: Math.max(100, Math.min(4000, Math.round(Number(data.height) || 1600))),
+        uploadedByUid: String(data.uploadedByUid || ''),
+        uploadedByName: String(data.uploadedByName || 'Tutor'),
+        updatedAt: tsToMillis(data.updatedAt),
+      });
+    },
+    (err) => {
+      console.error('Board page listener error:', err);
+      onError?.('Could not load the shared PDF page.');
+    },
+  );
+}
+
+export async function saveBoardPage(
+  rawRoomId: string,
+  page: Omit<ClassroomBoardPage, 'updatedAt'>,
+): Promise<void> {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  const path = `classRooms/${roomId}/boardPage/current`;
+  const cleanTitle = (page.title || 'PDF Book').trim().slice(0, 140) || 'PDF Book';
+  const totalPages = Math.max(1, Math.min(5000, Math.round(page.totalPages)));
+  const pageNumber = Math.max(1, Math.min(totalPages, Math.round(page.pageNumber)));
+  const width = Math.max(100, Math.min(4000, Math.round(page.width)));
+  const height = Math.max(100, Math.min(4000, Math.round(page.height)));
+
+  if (page.imageDataUrl.length < 24 || page.imageDataUrl.length > 450000) {
+    throw new Error('This PDF page is too large to sync. Try zooming out or using a simpler PDF.');
+  }
+  if (
+    !page.imageDataUrl.startsWith('data:image/jpeg;base64,') &&
+    !page.imageDataUrl.startsWith('data:image/webp;base64,')
+  ) {
+    throw new Error('Unsupported PDF page format.');
+  }
+
+  try {
+    await setDoc(doc(db, 'classRooms', roomId, 'boardPage', 'current'), {
+      title: cleanTitle,
+      pageNumber,
+      totalPages,
+      imageDataUrl: page.imageDataUrl,
+      width,
+      height,
+      uploadedByUid: page.uploadedByUid,
+      uploadedByName: (page.uploadedByName || 'Tutor').slice(0, 80),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function clearBoardPage(rawRoomId: string): Promise<void> {
+  const roomId = sanitizeClassroomId(rawRoomId);
+  const path = `classRooms/${roomId}/boardPage/current`;
+  try {
+    await deleteDoc(doc(db, 'classRooms', roomId, 'boardPage', 'current'));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

@@ -225,6 +225,24 @@
       },
       "required": ["studentUid", "studentName", "subject", "quizTitle", "score", "totalQuestions", "eczGrade", "createdAt"]
     },
+    "EczQuiz": {
+      "title": "EczQuiz",
+      "description": "Tutor or admin created ECZ practice quiz synced to Firestore.",
+      "type": "object",
+      "properties": {
+        "subject": {"type": "string", "minLength": 2, "maxLength": 60},
+        "title": {"type": "string", "minLength": 2, "maxLength": 140},
+        "paperCode": {"type": "string", "minLength": 1, "maxLength": 40},
+        "level": {"type": "string", "minLength": 1, "maxLength": 80},
+        "durationMinutes": {"type": "number"},
+        "questionCount": {"type": "number"},
+        "questionsJson": {"type": "string", "minLength": 10, "maxLength": 30000},
+        "createdByUid": {"type": "string", "maxLength": 128},
+        "createdByName": {"type": "string", "minLength": 1, "maxLength": 80},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["subject", "title", "paperCode", "level", "durationMinutes", "questionCount", "questionsJson", "createdByUid", "createdByName", "createdAt"]
+    },
     "TutorInvite": {
       "title": "TutorInvite",
       "description": "Admin-approved tutor login record allowing verified staff Google accounts or UID-linked password accounts tutor privileges.",
@@ -289,6 +307,23 @@
         "updatedAt": {"type": "string", "format": "date-time"}
       },
       "required": ["roomId", "boardTheme", "updatedAt"]
+    },
+    "BoardPage": {
+      "title": "BoardPage",
+      "description": "Active compressed PDF book page rendered underneath the live whiteboard canvas (tutor-writable only).",
+      "type": "object",
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 140},
+        "pageNumber": {"type": "number"},
+        "totalPages": {"type": "number"},
+        "imageDataUrl": {"type": "string", "minLength": 24, "maxLength": 450000},
+        "width": {"type": "number"},
+        "height": {"type": "number"},
+        "uploadedByUid": {"type": "string", "maxLength": 128},
+        "uploadedByName": {"type": "string", "minLength": 1, "maxLength": 80},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["title", "pageNumber", "totalPages", "imageDataUrl", "width", "height", "uploadedByUid", "uploadedByName", "updatedAt"]
     },
     "WhiteboardStroke": {
       "title": "WhiteboardStroke",
@@ -434,6 +469,10 @@
       "schema": {"$ref": "#/entities/QuizAttempt"},
       "description": "Completed ECZ past-paper practice quiz scores."
     },
+    "/eczQuizzes/{quizId}": {
+      "schema": {"$ref": "#/entities/EczQuiz"},
+      "description": "Tutor and admin authored ECZ practice quizzes."
+    },
     "/tutorInvites/{inviteId}": {
       "schema": {"$ref": "#/entities/TutorInvite"},
       "description": "Approved tutor email allowlist for tutor-specific logins."
@@ -449,6 +488,10 @@
     "/classRooms/{roomId}": {
       "schema": {"$ref": "#/entities/ClassRoom"},
       "description": "Live classroom shared board theme state."
+    },
+    "/classRooms/{roomId}/boardPage/{pageDocId}": {
+      "schema": {"$ref": "#/entities/BoardPage"},
+      "description": "Active tutor-shared PDF textbook page displayed beneath the whiteboard."
     },
     "/classRooms/{roomId}/strokes/{strokeId}": {
       "schema": {"$ref": "#/entities/WhiteboardStroke"},
